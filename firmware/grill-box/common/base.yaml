@@ -193,24 +193,30 @@ ble_client:
     on_connect:
       then:
         - delay: 1s
-        - ble_client.ble_write: &tp938_write
+        - ble_client.ble_write:
             id: tempgauge
             service_uuid: 1086fff0-3343-4817-8bb2-b32206336ce8
             characteristic_uuid: 1086fff1-3343-4817-8bb2-b32206336ce8
             value: [0x01, 0x09, 0x8a, 0x7a, 0x13, 0xb7, 0x3e, 0xd6, 0x8b, 0x67, 0xc2, 0xa0]
         - delay: 200ms
         - ble_client.ble_write:
-            <<: *tp938_write
+            id: tempgauge
+            service_uuid: 1086fff0-3343-4817-8bb2-b32206336ce8
+            characteristic_uuid: 1086fff1-3343-4817-8bb2-b32206336ce8
             value: [0x41, 0x00, 0x41]
         - delay: 200ms
         - ble_client.ble_write:
-            <<: *tp938_write
+            id: tempgauge
+            service_uuid: 1086fff0-3343-4817-8bb2-b32206336ce8
+            characteristic_uuid: 1086fff1-3343-4817-8bb2-b32206336ce8
             value: !lambda |-
               auto now = id(clock_time).utcnow();
               return grill_box::tp938_clock_frame(now.is_valid() ? now.timestamp : 0);
         - delay: 200ms
         - ble_client.ble_write:
-            <<: *tp938_write
+            id: tempgauge
+            service_uuid: 1086fff0-3343-4817-8bb2-b32206336ce8
+            characteristic_uuid: 1086fff1-3343-4817-8bb2-b32206336ce8
             value: [0x20, 0x01, 0x0f, 0x30]
         - binary_sensor.template.publish:
             id: gauge_connected
@@ -312,7 +318,6 @@ text_sensor:
     entity_category: diagnostic
 
   - platform: ble_client
-    type: characteristic
     ble_client_id: meater_probe
     id: meater_firmware_rev
     name: MEATER firmware
@@ -320,10 +325,9 @@ text_sensor:
     service_uuid: 0000180a-0000-1000-8000-00805f9b34fb
     characteristic_uuid: 00002a26-0000-1000-8000-00805f9b34fb
     update_interval: 300s
-    lambda: |-
-      std::string rev(x.begin(), x.end());
-      grill_box::meater_note_firmware(rev);
-      return rev;
+    on_value:
+      then:
+        - lambda: grill_box::meater_note_firmware(x);
 
 sensor:
   - platform: template
@@ -409,7 +413,9 @@ sensor:
     on_value:
       then:
         - ble_client.ble_write:
-            <<: *tp938_write
+            id: tempgauge
+            service_uuid: 1086fff0-3343-4817-8bb2-b32206336ce8
+            characteristic_uuid: 1086fff1-3343-4817-8bb2-b32206336ce8
             value: [0x30, 0x00, 0x30]
 
   - platform: template
