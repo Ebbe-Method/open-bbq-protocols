@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "1.0",
+  "brand": "Govee",
+  "model": "H5055",
+  "protocol": "govee_h5055",
+  "kind": "probe",
+  "protocolClass": "A",
+  "sensorCount": 6,
+  "singleSlotGatt": false,
+  "provenance": "reference-spec",
+  "verificationStatus": "ci-verified",
+  "capturedAt": "2026-12-14T16:00:00Z",
+  "notes": "Reference-spec Golden Capture Bundle for Govee H5055 passive BLE multi-probe thermometer (6 channels multiplexed in pairs)."
+}

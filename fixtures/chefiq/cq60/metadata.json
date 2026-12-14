@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "1.0",
+  "brand": "Chef iQ",
+  "model": "CQ60",
+  "protocol": "chefiq",
+  "kind": "probe",
+  "protocolClass": "A",
+  "sensorCount": 4,
+  "singleSlotGatt": false,
+  "provenance": "reference-spec",
+  "verificationStatus": "ci-verified",
+  "fwRev": "v4.2.3 (hub reference)",
+  "capturedAt": "2026-12-14T16:00:00Z",
+  "notes": "Baseline sample uses a real CQ60 broadcast packet from Braai-AI with scrubbed MAC; remaining bench stages are reference-spec vectors matching Braai-AI exact slot layout."
+}

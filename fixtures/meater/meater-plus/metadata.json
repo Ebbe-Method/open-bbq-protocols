@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "1.0",
+  "brand": "MEATER",
+  "model": "MEATER+",
+  "protocol": "meater",
+  "kind": "probe",
+  "protocolClass": "B",
+  "sensorCount": 2,
+  "singleSlotGatt": true,
+  "provenance": "reference-spec",
+  "verificationStatus": "ci-verified",
+  "fwRev": "v1.0.5 (reference)",
+  "capturedAt": "2026-12-14T16:00:00Z",
+  "notes": "Reference-spec Golden Capture Bundle for MEATER Gen 1 / MEATER+ 2-sensor GATT characteristic 7edda774 (1/16°C + ambient compensation) and battery 2adb4877."
+}

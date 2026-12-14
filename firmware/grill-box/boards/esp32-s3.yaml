@@ -1,0 +1,11 @@
+# ESP32-S3 (DevKitC / XIAO ESP32S3 compatible) overlay for Open BBQ Grill Box
+substitutions:
+  chip_family: "ESP32-S3"
+
+packages:
+  base: !include ../common/base.yaml
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf

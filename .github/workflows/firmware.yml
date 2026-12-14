@@ -1,0 +1,164 @@
+name: Grill Box Firmware
+
+on:
+  pull_request:
+    paths:
+      - 'firmware/grill-box/**'
+      - '.github/workflows/firmware.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'firmware/grill-box/**'
+      - '.github/workflows/firmware.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ESPHOME_VERSION: '2026.11.1'
+
+jobs:
+  host-tests:
+    name: Host C++ Tests (-Wall -Werror)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compile and run grill_box_test.cpp
+        run: npm run test:firmware
+
+  build:
+    name: Build (${{ matrix.chip }})
+    needs: host-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - chip: esp32
+            chip_family: ESP32
+            config: boards/esp32.yaml
+          - chip: esp32-s3
+            chip_family: ESP32-S3
+            config: boards/esp32-s3.yaml
+          - chip: esp32-c3
+            chip_family: ESP32-C3
+            config: boards/esp32-c3.yaml
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install ESPHome ${{ env.ESPHOME_VERSION }}
+        run: pipx install "esphome==${ESPHOME_VERSION}"
+
+      - name: Compile ${{ matrix.config }}
+        working-directory: firmware/grill-box
+        run: |
+          set -euo pipefail
+          esphome compile "${{ matrix.config }}"
+          out_dir="$RUNNER_TEMP/firmware-${{ matrix.chip }}"
+          mkdir -p "$out_dir"
+          build_dir="boards/.esphome/build/braai-box/.pioenvs/braai-box"
+          if [ -f "boards/.esphome/build/braai-box/build/firmware.factory.bin" ]; then
+            cp "boards/.esphome/build/braai-box/build/firmware.factory.bin" \
+              "$out_dir/braai-box-${{ matrix.chip }}.factory.bin"
+            cp "boards/.esphome/build/braai-box/build/firmware.ota.bin" \
+              "$out_dir/braai-box-${{ matrix.chip }}.ota.bin"
+          else
+            cp "${build_dir}/firmware.factory.bin" \
+              "$out_dir/braai-box-${{ matrix.chip }}.factory.bin"
+            cp "${build_dir}/firmware.ota.bin" \
+              "$out_dir/braai-box-${{ matrix.chip }}.ota.bin"
+          fi
+          md5sum "$out_dir/braai-box-${{ matrix.chip }}.ota.bin" | awk '{print $1}' > \
+            "$out_dir/braai-box-${{ matrix.chip }}.ota.md5"
+          ls -lh "$out_dir"
+
+      - name: Upload ${{ matrix.chip }} firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.chip }}
+          path: ${{ runner.temp }}/firmware-${{ matrix.chip }}/*
+          if-no-files-found: error
+          retention-days: 14
+
+  manifests:
+    name: Generate esp-web-tools & HTTP OTA Manifests
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download compiled firmware artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-firmware
+          pattern: firmware-*
+          merge-multiple: true
+
+      - name: Build manifest.json (esp-web-tools) & ota-manifest.json (ESPHome HTTP OTA)
+        run: |
+          set -euo pipefail
+          version=$(grep -m1 -E '^\s+firmware_version:' firmware/grill-box/common/base.yaml | sed -E 's/.*"(.*)".*/\1/')
+          short="${GITHUB_SHA::7}"
+
+          md5_esp32=$(cat dist-firmware/braai-box-esp32.ota.md5)
+          md5_s3=$(cat dist-firmware/braai-box-esp32-s3.ota.md5)
+          md5_c3=$(cat dist-firmware/braai-box-esp32-c3.ota.md5)
+
+          jq -n \
+            --arg version "${version} (${short})" \
+            --arg f_esp32 "braai-box-${version}-${short}-esp32.factory.bin" \
+            --arg f_s3 "braai-box-${version}-${short}-esp32-s3.factory.bin" \
+            --arg f_c3 "braai-box-${version}-${short}-esp32-c3.factory.bin" \
+            '{
+              name: "Open BBQ Grill Box",
+              version: $version,
+              new_install_prompt_erase: false,
+              builds: [
+                { chipFamily: "ESP32", parts: [{ path: $f_esp32, offset: 0 }] },
+                { chipFamily: "ESP32-S3", parts: [{ path: $f_s3, offset: 0 }] },
+                { chipFamily: "ESP32-C3", parts: [{ path: $f_c3, offset: 0 }] }
+              ]
+            }' > dist-firmware/manifest.json
+
+          jq -n \
+            --arg version "${version}" \
+            --arg o_esp32 "braai-box-${version}-${short}-esp32.ota.bin" \
+            --arg o_s3 "braai-box-${version}-${short}-esp32-s3.ota.bin" \
+            --arg o_c3 "braai-box-${version}-${short}-esp32-c3.ota.bin" \
+            --arg m_esp32 "$md5_esp32" \
+            --arg m_s3 "$md5_s3" \
+            --arg m_c3 "$md5_c3" \
+            '{
+              name: "Open BBQ Grill Box",
+              version: $version,
+              builds: [
+                { chipFamily: "ESP32", ota: { path: $o_esp32, md5: $m_esp32 } },
+                { chipFamily: "ESP32-S3", ota: { path: $o_s3, md5: $m_s3 } },
+                { chipFamily: "ESP32-C3", ota: { path: $o_c3, md5: $m_c3 } }
+              ]
+            }' > dist-firmware/ota-manifest.json
+
+          cat dist-firmware/manifest.json
+          cat dist-firmware/ota-manifest.json
+
+      - name: Upload combined release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: grill-box-firmware-bundle
+          path: dist-firmware/
+          if-no-files-found: error
+          retention-days: 14

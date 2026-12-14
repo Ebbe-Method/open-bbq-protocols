@@ -1,0 +1,30 @@
+{
+  "name": "@open-bbq/protocols",
+  "version": "1.0.0",
+  "description": "Runtime-agnostic TypeScript BLE protocol decoders for BBQ thermometers and smart grill controllers (Node, Deno, Browser).",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./decoders": {
+      "types": "./dist/decoders/index.d.ts",
+      "import": "./dist/decoders/index.js"
+    },
+    "./declarative": {
+      "types": "./dist/declarative/index.d.ts",
+      "import": "./dist/declarative/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

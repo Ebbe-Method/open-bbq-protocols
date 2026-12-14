@@ -1,0 +1,26 @@
+{
+  "name": "@open-bbq/test-harness",
+  "version": "1.0.0",
+  "description": "Schema v1.0 Golden Capture Bundle validator, pluggable verification checks, and SUPPORTED_DEVICES.md generator.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "bbq-validate": "./dist/validate.js",
+    "bbq-matrix": "./dist/generate-matrix.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@open-bbq/protocols": "^1.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

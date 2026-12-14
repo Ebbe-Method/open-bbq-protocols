@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "services": [
+    {
+      "uuid": "1086fff0-3343-4817-8bb2-b32206336ce8",
+      "description": "ThermoPro TP938 / TP920W TempGauge service",
+      "characteristics": [
+        {
+          "uuid": "1086fff1-3343-4817-8bb2-b32206336ce8",
+          "properties": ["write", "write-without-response"],
+          "description": "Handshake, clock sync, unit config, and 0x30 frame ACK writes"
+        },
+        {
+          "uuid": "1086fff2-3343-4817-8bb2-b32206336ce8",
+          "properties": ["notify"],
+          "description": "0x30 telemetry notifications (battery byte 2, 4 BCD digits tenths-°C at bytes 5..6, additive checksum)"
+        }
+      ]
+    }
+  ]
+}

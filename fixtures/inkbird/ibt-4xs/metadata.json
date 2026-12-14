@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "1.0",
+  "brand": "Inkbird",
+  "model": "IBT-4XS",
+  "protocol": "inkbird_ibbq",
+  "kind": "probe",
+  "protocolClass": "B",
+  "sensorCount": 4,
+  "singleSlotGatt": true,
+  "provenance": "reference-spec",
+  "verificationStatus": "ci-verified",
+  "capturedAt": "2026-12-14T16:00:00Z",
+  "notes": "Reference-spec Golden Capture Bundle for Inkbird iBBQ (IBT-2X / IBT-4XS / IBT-6XS) covering both 0xFFF4 GATT notify frames and passive BLE manufacturer advertisements."
+}

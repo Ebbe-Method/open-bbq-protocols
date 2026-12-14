@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "1.0",
+  "services": [
+    {
+      "uuid": "048a00ff-cd06-4d57-a048-ccd5cb9f8f43",
+      "description": "Optional CQ60-4C-HUB repeater GATT service (probe itself is passive Class A over 0x05CD)",
+      "characteristics": [
+        {
+          "uuid": "048af000-cd06-4d57-a048-ccd5cb9f8f43",
+          "properties": ["notify"],
+          "description": "TLV probe telemetry notification stream (tag 0x10 MAC, 0x20 undocked, 0x22 battery, 0x24..0x2C floats °F)"
+        }
+      ]
+    }
+  ]
+}
