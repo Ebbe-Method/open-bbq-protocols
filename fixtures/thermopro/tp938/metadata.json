@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "1.0",
+  "brand": "ThermoPro",
+  "model": "TP938",
+  "protocol": "thermopro_tp938",
+  "kind": "gauge",
+  "protocolClass": "B",
+  "sensorCount": 1,
+  "singleSlotGatt": true,
+  "provenance": "reference-spec",
+  "verificationStatus": "ci-verified",
+  "fwRev": "V1.6 (reference)",
+  "capturedAt": "2026-12-14T16:00:00Z",
+  "notes": "Reference-spec Golden Capture Bundle for ThermoPro TP938 / TP920W TempGauge 0x30 BCD tenths-°C telemetry and normalized passthrough."
+}

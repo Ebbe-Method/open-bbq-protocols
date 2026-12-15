@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "1.0",
+  "brand": "Combustion Inc.",
+  "model": "Predictive Thermometer",
+  "protocol": "combustion",
+  "kind": "probe",
+  "protocolClass": "A",
+  "sensorCount": 8,
+  "singleSlotGatt": false,
+  "provenance": "reference-spec",
+  "verificationStatus": "ci-verified",
+  "capturedAt": "2026-12-14T16:00:00Z",
+  "notes": "Reference-spec Golden Capture Bundle for Combustion Inc. Predictive Thermometer passive BLE manufacturer data (0x09C7, 8 packed 13-bit sensors at official 0.05°C/LSB with -20°C offset)."
+}

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": "1.0",
+  "services": [
+    {
+      "uuid": "0000fff0-0000-1000-8000-00805f9b34fb",
+      "description": "Inkbird iBBQ primary service",
+      "characteristics": [
+        {
+          "uuid": "0000fff2-0000-1000-8000-00805f9b34fb",
+          "properties": ["write"],
+          "description": "Account & verification handshake write characteristic"
+        },
+        {
+          "uuid": "0000fff4-0000-1000-8000-00805f9b34fb",
+          "properties": ["notify"],
+          "description": "Real-time multi-probe temperatures (N x int16 LE in tenths °C; 0xFFF6 = unplugged)"
+        },
+        {
+          "uuid": "0000fff5-0000-1000-8000-00805f9b34fb",
+          "properties": ["write"],
+          "description": "Settings / unit / enable-realtime command characteristic"
+        }
+      ]
+    }
+  ]
+}

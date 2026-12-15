@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "1.0",
+  "brand": "MEATER",
+  "model": "MEATER 2 Plus",
+  "protocol": "meater2",
+  "kind": "probe",
+  "protocolClass": "B",
+  "sensorCount": 6,
+  "singleSlotGatt": true,
+  "provenance": "synthetic",
+  "verificationStatus": "ci-verified",
+  "fwRev": "v2.0.0 (provisional)",
+  "capturedAt": "2026-12-14T16:00:00Z",
+  "notes": "PROVISIONAL synthetic Golden Capture Bundle exercising MEATER Gen 2 / Pro 6-sensor auto-detection (>=12-byte payload). Live hardware capture is required before marking Hardware Verified."
+}

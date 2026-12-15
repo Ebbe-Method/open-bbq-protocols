@@ -1,0 +1,34 @@
+{
+  "name": "open-bbq-protocols",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Open-source BBQ thermometer & smart grill controller BLE protocol library, ESP32 Grill Box firmware, and return-safe capture/test toolkit.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm -w @open-bbq/protocols run build && npm -w @open-bbq/test-harness run build && npm -w @open-bbq/capture-cli run build",
+    "typecheck": "npm -w @open-bbq/protocols run typecheck && npm -w @open-bbq/test-harness run typecheck && npm -w @open-bbq/capture-cli run typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "validate:fixtures": "node packages/test-harness/dist/validate.js fixtures",
+    "generate:matrix": "node packages/test-harness/dist/generate-matrix.js fixtures SUPPORTED_DEVICES.md",
+    "check:matrix": "node packages/test-harness/dist/generate-matrix.js fixtures SUPPORTED_DEVICES.md --check",
+    "test:firmware": "g++ -std=c++17 -Wall -Werror -I firmware/grill-box/test/stubs -I firmware/grill-box/common firmware/grill-box/test/grill_box_test.cpp -o /tmp/grill_box_test && /tmp/grill_box_test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Ebbe-Method/open-bbq-protocols.git"
+  }
+}

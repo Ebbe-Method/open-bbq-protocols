@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "services": [
+    {
+      "uuid": "a75cc7fc-c956-488f-ac2a-2dbc08b63a04",
+      "description": "MEATER primary probe telemetry service",
+      "characteristics": [
+        {
+          "uuid": "7edda774-045e-4bbf-909b-45d1991a2876",
+          "properties": ["read", "notify"],
+          "description": "Probe temperature payload (Gen 1: 8 bytes little-endian tip, ra, oa)"
+        },
+        {
+          "uuid": "2adb4877-68d8-4884-bd3c-d83853bf27b8",
+          "properties": ["read", "notify"],
+          "description": "Battery level (little-endian uint16, 10% increments 0..10)"
+        }
+      ]
+    },
+    {
+      "uuid": "0000180a-0000-1000-8000-00805f9b34fb",
+      "description": "Device Information Service",
+      "characteristics": [
+        {
+          "uuid": "00002a26-0000-1000-8000-00805f9b34fb",
+          "properties": ["read"],
+          "description": "Firmware Revision String"
+        }
+      ]
+    }
+  ]
+}

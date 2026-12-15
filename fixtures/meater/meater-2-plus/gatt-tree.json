@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "services": [
+    {
+      "uuid": "c9e2746c-59f1-4e54-a0dd-e1e54555cf8b",
+      "description": "MEATER Gen 2 / MEATER Pro primary 6-sensor probe telemetry service",
+      "characteristics": [
+        {
+          "uuid": "7edda774-045e-4bbf-909b-45d1991a2876",
+          "properties": ["read", "notify"],
+          "description": "12-byte 6-sensor telemetry payload (6 x signed int16 LE scaled by 1/32°C: tip, ring1..ring4, high-heat ambient)"
+        },
+        {
+          "uuid": "2adb4877-68d8-4884-bd3c-d83853bf27b8",
+          "properties": ["read", "notify"],
+          "description": "Battery level"
+        }
+      ]
+    }
+  ]
+}

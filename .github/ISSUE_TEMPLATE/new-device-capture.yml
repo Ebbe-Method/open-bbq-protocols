@@ -1,0 +1,56 @@
+name: New Device Capture Request (Track 1)
+description: Report a new BBQ thermometer or smart grill controller to capture and onboard
+title: "[Device]: <Brand> <Model>"
+labels: ["device-capture", "track-1"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form to propose a new device or attach notes for a Track 1 **Device Scout** Golden Capture Bundle.
+        Follow [`docs/testing-bench.md`](docs/testing-bench.md) to keep the probe 100% clean and return-safe.
+  - type: input
+    id: brand
+    attributes:
+      label: Brand
+      placeholder: e.g. MEATER, ThermoPro, Weber, Inkbird
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      placeholder: e.g. MEATER 2 Plus, TempSpike TP962, iGrill 3
+    validations:
+      required: true
+  - type: dropdown
+    id: protocol_class
+    attributes:
+      label: Protocol Class (if known)
+      options:
+        - Unknown
+        - Class A — Passive BLE Broadcast
+        - Class B — Open GATT / Simple Handshake
+        - Class C — Auth / Encrypted GATT
+  - type: input
+    id: fcc_fw
+    attributes:
+      label: FCC ID & Firmware Version
+      placeholder: e.g. FCC ID 2AI7X-..., FW v2.1.0
+  - type: input
+    id: sensor_count
+    attributes:
+      label: Sensor Count
+      placeholder: e.g. 2 (tip + ambient) or 6 (5 internal + 1 ambient)
+  - type: checkboxes
+    id: contention
+    attributes:
+      label: Hardware Behavior Notes
+      options:
+        - label: Single-slot GATT (blocks official vendor app while ESP32 is connected)
+        - label: Uses Sub-1GHz RF or Wi-Fi instead of direct BLE
+        - label: I can capture a privacy-scrubbed Golden Capture Bundle via bbq-capture / ESP32 USB Capture Mode
+  - type: textarea
+    id: details
+    attributes:
+      label: Additional Notes / Advertised Names / UUIDs
+      placeholder: Local BLE name, manufacturer Company ID, advertised service UUIDs, or links to existing open-source docs.

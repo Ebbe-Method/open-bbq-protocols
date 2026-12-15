@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  typescript-and-fixtures:
+    name: TypeScript, Fixtures & Matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build & Typecheck
+        run: |
+          npm run build
+          npm run typecheck
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Validate Golden Capture Bundles
+        run: npm run validate:fixtures
+
+      - name: Verify SUPPORTED_DEVICES.md is up to date
+        run: npm run check:matrix
+
+  firmware-host-tests:
+    name: Firmware Host C++ Tests (-Wall -Werror)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build and run host C++ unit tests
+        run: npm run test:firmware

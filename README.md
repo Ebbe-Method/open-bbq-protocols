@@ -1,2 +1,78 @@
 # open-bbq-protocols
-Open-source BBQ thermometer &amp; smart grill controller BLE protocol library, ESP32 Grill Box firmware, and return-safe capture/test toolkit.
+
+Open-source BBQ thermometer & smart grill controller BLE protocol library, multi-chip ESP32 Grill Box firmware, and return-safe probe capture & verification toolkit.
+
+MIT licensed. Built for [Braai-AI](https://braai.ai), Home Assistant, and the broader open BBQ community.
+
+## What's Inside
+
+| Path | Description |
+|---|---|
+| [`packages/protocols`](packages/protocols) (`@open-bbq/protocols`) | Runtime-agnostic TypeScript BLE protocol decoders (runs in Deno Edge Functions, Node, and browsers), auto-dispatch registry, declarative JSON passive decoder engine, and reserved v2 controller command schema. |
+| [`packages/test-harness`](packages/test-harness) (`@open-bbq/test-harness`) | Schema `1.0` Golden Capture Bundle validator, pluggable bench checks (`±0.5°F` accuracy, split-sensor gradient, PII scrubbing, battery/sentinels, thermal coverage), and `SUPPORTED_DEVICES.md` matrix generator. |
+| [`packages/capture-cli`](packages/capture-cli) (`@open-bbq/capture-cli`) | Guided 6-stage return-safe capture CLI (`bbq-capture`) with ESP32 USB Capture Mode stream ingestion and built-in privacy scrubber. |
+| [`firmware/grill-box`](firmware/grill-box) | Modular ESPHome `2026.11.1` (ESP-IDF) firmware for classic **ESP32**, **ESP32-S3**, and **ESP32-C3** with Improv Serial, captive portal, self-pairing, automatic HTTP OTA (boot + daily + safe rollback + Update Now), USB Capture Mode, and additive v2 JSON ingest. |
+| [`fixtures`](fixtures) | Versioned (`schemaVersion: "1.0"`) Golden Capture Bundles replayed in CI on every commit. |
+
+## Supported Devices
+
+See the auto-generated compatibility matrix in [**SUPPORTED_DEVICES.md**](SUPPORTED_DEVICES.md).
+
+v1 includes decoders and reference fixtures for:
+- **Chef iQ** (`CQ60` passive `0x05CD` + `CQ60-4C-HUB` GATT)
+- **MEATER** (`MEATER` / `MEATER+` Gen 1 2-sensor GATT + `MEATER 2 Plus` / `MEATER Pro` Gen 2 6-sensor auto-detect GATT)
+- **ThermoPro** (`TP938` / `TP920W` TempGauge `0x30` BCD GATT + normalized passthrough)
+- **Govee** (`H5055` passive multi-probe BLE)
+- **Inkbird** (`IBT-2X` / `IBT-4XS` / `IBT-6XS` iBBQ passive & `0xFFF4` notify)
+- **Combustion Inc.** (`Predictive Thermometer` `0x09C7` packed 13-bit 8-sensor passive BLE)
+
+> **v2 Smart Grill Controllers:** v1 focuses on read-only temperature sensors, while reserving an explicit `capabilities` and `commands` schema namespace in `@open-bbq/protocols` for future bidirectional smart grill controllers with mandatory safety guardrails.
+
+## Quickstart
+
+```bash
+# Install workspace dependencies (Node >= 22)
+npm install
+
+# Build all packages & run TypeScript unit tests
+npm run build
+npm test
+
+# Validate all Golden Capture Bundles against decoders
+npm run validate:fixtures
+
+# Regenerate / verify SUPPORTED_DEVICES.md
+npm run generate:matrix
+npm run check:matrix
+
+# Run host C++ unit tests for the ESP32 Grill Box firmware (-Wall -Werror)
+npm run test:firmware
+```
+
+### Decode a BLE Frame in TypeScript (Node, Deno, or Browser)
+
+```ts
+import { decodeFrame } from '@open-bbq/protocols';
+
+const reading = decodeFrame({
+  protocol: 'chefiq',
+  address: 'F2:FD:DD:B5:A1:B1',
+  transport: 'ble_mfg',
+  companyId: '05cd',
+  rawHex: '0150ed00e200e200e300e400e400ed003916',
+  battery: 82,
+});
+
+console.log(reading?.sensors);
+```
+
+## Documentation
+
+- [Protocol Schema & Wire Contract (`docs/protocol-schema.md`)](docs/protocol-schema.md)
+- [Return-Safe Testing Bench Playbook (`docs/testing-bench.md`)](docs/testing-bench.md)
+- [ESP32 Grill Box Firmware Guide (`docs/esp32-grill-box.md`)](docs/esp32-grill-box.md)
+- [Contributing Guide — 3 Contributor Tracks (`CONTRIBUTING.md`)](CONTRIBUTING.md)
+
+## License
+
+[MIT](LICENSE)

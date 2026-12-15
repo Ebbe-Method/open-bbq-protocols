@@ -1,0 +1,593 @@
+# Open BBQ Protocols — Multi-Brand ESP32 Grill Box Common Base (ESPHome 2026.11.1 / ESP-IDF)
+# Included by boards/esp32.yaml, boards/esp32-s3.yaml, and boards/esp32-c3.yaml.
+#
+# Features:
+# - Improv Serial + "Braai Box Setup" captive portal + self-pairing (braai-box-<6 hex>)
+# - Automatic HTTP OTA (boot + daily check, ESP-IDF safe rollback, plus "Update Now" button)
+# - Additive v2 JSON ingest (schemaVersion: 2, backward-compatible with v1 gauge + chefiq)
+# - Modular BLE drivers: Chef iQ (passive + optional hub), ThermoPro TP938/TP920W,
+#   MEATER Gen 1 & Gen 2 auto-detect (+ backoff gate + "Connect to MEATER" pause toggle),
+#   and passive scanning for Govee H5055, Inkbird iBBQ, and Combustion Inc. (0x09C7)
+# - USB Capture Mode switch emitting BBQ_CAPTURE_V1 lines for @open-bbq/capture-cli
+
+substitutions:
+  firmware_version: "2.0.0"
+  chip_family: "ESP32"
+  braai_url: "https://opeqnjalquaoyobdabcs.supabase.co/functions/v1/grill-box-ingest"
+  ota_manifest_url: "https://opeqnjalquaoyobdabcs.supabase.co/storage/v1/object/public/firmware/grill-box/ota-manifest.json"
+  post_interval: "15s"
+
+esphome:
+  name: braai-box
+  friendly_name: Braai grill box
+  name_add_mac_suffix: true
+  project:
+    name: open-bbq.grill-box
+    version: "${firmware_version}"
+  includes:
+    - ../common/drivers/chefiq.h
+    - ../common/drivers/meater.h
+    - ../common/drivers/thermopro_tp938.h
+    - ../common/drivers/passive_scan.h
+    - ../common/grill_box.h
+  on_boot:
+    # After Wi-Fi and Bluetooth are up, so hardware RNG is active.
+    priority: -100
+    then:
+      - lambda: |-
+          if (id(box_key).size() != 43) id(box_key) = grill_box::new_key();
+
+logger:
+
+safe_mode:
+  boot_is_good_after: 1min
+  num_attempts: 5
+  reboot_timeout: 5min
+
+# Home Assistant can adopt the box, but it never has to.
+api:
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+  - platform: http_request
+    id: ota_http
+
+wifi:
+  ap:
+    ssid: Braai Box Setup
+
+improv_serial:
+  next_url: https://braai.ai/settings?tab=probes&box={{device_name}}
+
+captive_portal:
+
+time:
+  - platform: sntp
+    id: clock_time
+
+http_request:
+  timeout: 10s
+  verify_ssl: true
+
+# Automatic HTTP OTA: checks manifest on boot once Wi-Fi connects and every 24h.
+update:
+  - platform: http_request
+    id: firmware_update
+    name: Firmware Update
+    source: ${ota_manifest_url}
+    update_interval: 24h
+    on_update_available:
+      then:
+        - update.perform: firmware_update
+
+button:
+  - platform: template
+    id: update_now
+    name: Update Now
+    entity_category: config
+    on_press:
+      then:
+        - component.update: firmware_update
+        - update.perform:
+            id: firmware_update
+            force_update: false
+
+globals:
+  - id: braai_retry_at
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+  - id: braai_body
+    type: std::string
+    restore_value: no
+  - id: box_key
+    type: std::string
+    restore_value: yes
+    max_restore_data_length: 48
+  - id: box_claimed
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  - id: meater_name
+    type: std::string
+    restore_value: no
+
+esp32_ble:
+  max_connections: 3
+
+esp32_ble_tracker:
+  scan_parameters:
+    # Active scanning ensures scan-response names (TP938, MEATER, iBBQ, Govee) arrive.
+    active: true
+    interval: 320ms
+    window: 300ms
+  on_ble_advertise:
+    - then:
+        - lambda: |-
+            const std::string name = x.get_name();
+            char address[18];
+            x.address_str_to(address);
+            int rssi = x.get_rssi();
+
+            // 1. ThermoPro TP938 / TP920W TempGauge discovery
+            if (id(tempgauge).state() == esp32_ble_tracker::ClientState::IDLE &&
+                grill_box::is_tp938_name(name)) {
+              id(tempgauge).set_address(x.address_uint64());
+            }
+
+            // 2. MEATER Gen 1 (a75cc7fc) & Gen 2 (c9e2746c) auto-discovery with backoff + pause toggle
+            bool meater_idle = id(meater_probe).state() == esp32_ble_tracker::ClientState::IDLE;
+            if (grill_box::meater_stand_down(meater_idle)) {
+              id(meater_probe).set_enabled(false);
+            }
+            if (id(connect_meater).state && meater_idle) {
+              bool is_meater = grill_box::is_meater_name(name);
+              if (!is_meater) {
+                static const auto meater_gen1_svc =
+                    esphome::ble_device_base::ESPBTUUID::from_raw(grill_box::MEATER_SERVICE_UUID);
+                static const auto meater_gen2_svc =
+                    esphome::ble_device_base::ESPBTUUID::from_raw(grill_box::MEATER_GEN2_SERVICE_UUID);
+                for (auto svc : x.get_service_uuids()) {
+                  if (svc == meater_gen1_svc || svc == meater_gen2_svc) {
+                    is_meater = true;
+                    break;
+                  }
+                }
+              }
+              if (is_meater && grill_box::meater_try()) {
+                id(meater_name) = name;
+                id(meater_probe).set_address(x.address_uint64());
+                id(meater_probe).set_enabled(true);
+              }
+            }
+
+            // 3. Chef iQ hub backoff stand-down
+            bool hub_idle = id(chefiq_hub).state() == esp32_ble_tracker::ClientState::IDLE;
+            if (grill_box::hub_stand_down(hub_idle)) {
+              id(chefiq_hub).set_enabled(false);
+            }
+
+            // 4. Manufacturer Data routing: Chef iQ (0x05CD), Combustion (0x09C7), Govee, Inkbird
+            for (auto data : x.get_manufacturer_datas()) {
+              auto uuid = data.uuid.get_uuid();
+              if (uuid.len != ESP_UUID_LEN_16) continue;
+              uint16_t cid = uuid.uuid.uuid16;
+
+              if (cid == 0x05CD) {
+                if (data.data.size() >= 20) {
+                  if (id(use_hub).state && hub_idle && grill_box::hub_try()) {
+                    id(chefiq_hub).set_address(x.address_uint64());
+                    id(chefiq_hub).set_enabled(true);
+                  }
+                  break;
+                }
+                if (grill_box::note(address, data.data, true, rssi)) {
+                  static uint32_t heard = 0;
+                  id(chefiq_packets).publish_state(++heard);
+                  if (id(usb_capture_mode).state) {
+                    std::string line = grill_box::format_usb_capture_line(
+                        "chefiq", address, "ble_mfg", grill_box::hex_of(data.data), "05cd", "", rssi);
+                    ESP_LOGI("capture", "%s", line.c_str());
+                  }
+                }
+                break;
+              }
+
+              std::string matched_proto;
+              if (grill_box::note_passive_mfg(address, cid, name, data.data, rssi, &matched_proto)) {
+                static uint32_t passive_heard = 0;
+                id(passive_packets).publish_state(++passive_heard);
+                if (id(usb_capture_mode).state) {
+                  char cid_hex[5];
+                  snprintf(cid_hex, sizeof(cid_hex), "%04x", (unsigned) cid);
+                  std::string line = grill_box::format_usb_capture_line(
+                      matched_proto, address, "ble_mfg", grill_box::hex_of(data.data), cid_hex, "", rssi);
+                  ESP_LOGI("capture", "%s", line.c_str());
+                }
+              }
+            }
+
+ble_client:
+  # ThermoPro TP938 / TP920W TempGauge
+  - mac_address: "00:00:00:00:00:00"
+    id: tempgauge
+    on_connect:
+      then:
+        - delay: 1s
+        - ble_client.ble_write:
+            id: tempgauge
+            service_uuid: 1086fff0-3343-4817-8bb2-b32206336ce8
+            characteristic_uuid: 1086fff1-3343-4817-8bb2-b32206336ce8
+            value: [0x01, 0x09, 0x8a, 0x7a, 0x13, 0xb7, 0x3e, 0xd6, 0x8b, 0x67, 0xc2, 0xa0]
+        - delay: 200ms
+        - ble_client.ble_write:
+            id: tempgauge
+            service_uuid: 1086fff0-3343-4817-8bb2-b32206336ce8
+            characteristic_uuid: 1086fff1-3343-4817-8bb2-b32206336ce8
+            value: [0x41, 0x00, 0x41]
+        - delay: 200ms
+        - ble_client.ble_write:
+            id: tempgauge
+            service_uuid: 1086fff0-3343-4817-8bb2-b32206336ce8
+            characteristic_uuid: 1086fff1-3343-4817-8bb2-b32206336ce8
+            value: !lambda |-
+              auto now = id(clock_time).utcnow();
+              return grill_box::tp938_clock_frame(now.is_valid() ? now.timestamp : 0);
+        - delay: 200ms
+        - ble_client.ble_write:
+            id: tempgauge
+            service_uuid: 1086fff0-3343-4817-8bb2-b32206336ce8
+            characteristic_uuid: 1086fff1-3343-4817-8bb2-b32206336ce8
+            value: [0x20, 0x01, 0x0f, 0x30]
+        - binary_sensor.template.publish:
+            id: gauge_connected
+            state: ON
+    on_disconnect:
+      then:
+        - binary_sensor.template.publish:
+            id: gauge_connected
+            state: OFF
+
+  # Chef iQ Hub (CQ60-4C-HUB)
+  - mac_address: "00:00:00:00:00:01"
+    id: chefiq_hub
+    on_connect:
+      then:
+        - binary_sensor.template.publish:
+            id: hub_connected
+            state: ON
+    on_disconnect:
+      then:
+        - binary_sensor.template.publish:
+            id: hub_connected
+            state: OFF
+
+  # MEATER Gen 1 / MEATER 2 Plus / MEATER Pro
+  - mac_address: "00:00:00:00:00:02"
+    id: meater_probe
+    on_connect:
+      then:
+        - binary_sensor.template.publish:
+            id: meater_connected
+            state: ON
+    on_disconnect:
+      then:
+        - binary_sensor.template.publish:
+            id: meater_connected
+            state: OFF
+
+switch:
+  - platform: template
+    id: use_hub
+    name: Use Chef iQ hub
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+    on_turn_off:
+      then:
+        - lambda: |-
+            grill_box::hub_reset();
+            id(chefiq_hub).set_enabled(false);
+    on_turn_on:
+      then:
+        - lambda: grill_box::hub_reset();
+
+  # Off releases MEATER's single BLE connection slot for the official vendor phone app.
+  - platform: template
+    id: connect_meater
+    name: Connect to MEATER
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+    on_turn_off:
+      then:
+        - lambda: |-
+            grill_box::meater_reset();
+            id(meater_probe).set_enabled(false);
+    on_turn_on:
+      then:
+        - lambda: grill_box::meater_reset();
+
+  # Emits structured BBQ_CAPTURE_V1 lines over USB serial for @open-bbq/capture-cli.
+  - platform: template
+    id: usb_capture_mode
+    name: USB Capture Mode
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    entity_category: diagnostic
+
+binary_sensor:
+  - platform: template
+    id: gauge_connected
+    name: Gauge connected
+    device_class: connectivity
+
+  - platform: template
+    id: hub_connected
+    name: Chef iQ hub connected
+    device_class: connectivity
+
+  - platform: template
+    id: meater_connected
+    name: MEATER connected
+    device_class: connectivity
+
+text_sensor:
+  - platform: template
+    id: braai_status
+    name: Braai upload
+    entity_category: diagnostic
+
+  - platform: ble_client
+    ble_client_id: meater_probe
+    id: meater_firmware_rev
+    name: MEATER firmware
+    entity_category: diagnostic
+    service_uuid: 0000180a-0000-1000-8000-00805f9b34fb
+    characteristic_uuid: 00002a26-0000-1000-8000-00805f9b34fb
+    update_interval: 300s
+    on_value:
+      then:
+        - lambda: grill_box::meater_note_firmware(x);
+
+sensor:
+  - platform: template
+    id: chefiq_packets
+    name: Chef iQ packets heard
+    state_class: total_increasing
+    accuracy_decimals: 0
+    filters:
+      - throttle: 30s
+
+  - platform: template
+    id: passive_packets
+    name: Passive BLE packets heard
+    state_class: total_increasing
+    accuracy_decimals: 0
+    filters:
+      - throttle: 30s
+
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: chefiq_hub
+    id: hub_feed
+    internal: true
+    update_interval: never
+    service_uuid: 048a00ff-cd06-4d57-a048-ccd5cb9f8f43
+    characteristic_uuid: 048af000-cd06-4d57-a048-ccd5cb9f8f43
+    notify: true
+    lambda: |-
+      grill_box::hub_working();
+      bool report = false;
+      grill_box::hub_note(x, &report);
+      if (report) {
+        static uint32_t heard = 0;
+        id(hub_packets).publish_state(++heard);
+      }
+      return NAN;
+    filters:
+      - filter_out: nan
+
+  - platform: template
+    id: hub_packets
+    name: Chef iQ hub readings
+    state_class: total_increasing
+    accuracy_decimals: 0
+    filters:
+      - throttle: 30s
+
+  - platform: template
+    id: gauge_battery
+    name: Gauge battery
+    unit_of_measurement: "%"
+    device_class: battery
+    accuracy_decimals: 0
+    filters:
+      - delta: 1
+
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: tempgauge
+    id: gauge_temperature
+    name: Grill temperature
+    service_uuid: 1086fff0-3343-4817-8bb2-b32206336ce8
+    characteristic_uuid: 1086fff2-3343-4817-8bb2-b32206336ce8
+    notify: true
+    unit_of_measurement: "°F"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    lambda: |-
+      std::string addr = id(tempgauge).address_str();
+      auto parsed = grill_box::tp938_note(addr, x);
+      if (!parsed.valid) return NAN;
+      if (parsed.battery >= 0) id(gauge_battery).publish_state(parsed.battery);
+      if (id(usb_capture_mode).state) {
+        std::string line = grill_box::format_usb_capture_line(
+            "thermopro_tp938", addr, "gatt_notify", grill_box::hex_of(x), "",
+            grill_box::TP938_NOTIFY_CHAR_UUID, 0);
+        ESP_LOGI("capture", "%s", line.c_str());
+      }
+      return parsed.temp_f;
+    filters:
+      - filter_out: nan
+    on_value:
+      then:
+        - ble_client.ble_write:
+            id: tempgauge
+            service_uuid: 1086fff0-3343-4817-8bb2-b32206336ce8
+            characteristic_uuid: 1086fff1-3343-4817-8bb2-b32206336ce8
+            value: [0x30, 0x00, 0x30]
+
+  - platform: template
+    id: meater_tip_temperature
+    name: MEATER tip temperature
+    unit_of_measurement: "°F"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+
+  - platform: template
+    id: meater_ambient_temperature
+    name: MEATER ambient temperature
+    unit_of_measurement: "°F"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+
+  - platform: template
+    id: meater_battery
+    name: MEATER battery
+    unit_of_measurement: "%"
+    device_class: battery
+    accuracy_decimals: 0
+
+  # MEATER Gen 1 (service a75cc7fc) temperature notifications
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: meater_probe
+    id: meater_gen1_temp_feed
+    internal: true
+    update_interval: never
+    service_uuid: a75cc7fc-c956-488f-ac2a-2dbc08b63a04
+    characteristic_uuid: 7edda774-045e-4bbf-909b-45d1991a2876
+    notify: true
+    lambda: |-
+      std::string addr = id(meater_probe).address_str();
+      if (!grill_box::meater_note_temp(addr, x, 0, grill_box::MEATER_SERVICE_UUID, id(meater_name))) {
+        return NAN;
+      }
+      const auto &st = grill_box::meater_state();
+      if (!std::isnan(st.tip_f)) id(meater_tip_temperature).publish_state(st.tip_f);
+      if (!std::isnan(st.ambient_f)) id(meater_ambient_temperature).publish_state(st.ambient_f);
+      if (id(usb_capture_mode).state) {
+        std::string line = grill_box::format_usb_capture_line(
+            st.generation == 2 ? "meater2" : "meater", addr, "gatt_notify", st.raw_hex, "",
+            grill_box::MEATER_TEMP_CHAR_UUID, st.rssi);
+        ESP_LOGI("capture", "%s", line.c_str());
+      }
+      return NAN;
+    filters:
+      - filter_out: nan
+
+  # MEATER Gen 2 / MEATER Pro (service c9e2746c) 6-sensor signed 1/32°C notifications
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: meater_probe
+    id: meater_gen2_temp_feed
+    internal: true
+    update_interval: never
+    service_uuid: c9e2746c-59f1-4e54-a0dd-e1e54555cf8b
+    characteristic_uuid: 7edda774-045e-4bbf-909b-45d1991a2876
+    notify: true
+    lambda: |-
+      std::string addr = id(meater_probe).address_str();
+      if (!grill_box::meater_note_temp(addr, x, 0, grill_box::MEATER_GEN2_SERVICE_UUID, id(meater_name))) {
+        return NAN;
+      }
+      const auto &st = grill_box::meater_state();
+      if (!std::isnan(st.tip_f)) id(meater_tip_temperature).publish_state(st.tip_f);
+      if (!std::isnan(st.ambient_f)) id(meater_ambient_temperature).publish_state(st.ambient_f);
+      if (id(usb_capture_mode).state) {
+        std::string line = grill_box::format_usb_capture_line(
+            "meater2", addr, "gatt_notify", st.raw_hex, "", grill_box::MEATER_TEMP_CHAR_UUID, st.rssi);
+        ESP_LOGI("capture", "%s", line.c_str());
+      }
+      return NAN;
+    filters:
+      - filter_out: nan
+
+  # MEATER Gen 1 battery characteristic
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: meater_probe
+    id: meater_gen1_battery_feed
+    internal: true
+    service_uuid: a75cc7fc-c956-488f-ac2a-2dbc08b63a04
+    characteristic_uuid: 2adb4877-68d8-4884-bd3c-d83853bf27b8
+    notify: true
+    update_interval: 60s
+    lambda: |-
+      int pct = grill_box::meater_note_battery(x);
+      if (pct >= 0) id(meater_battery).publish_state((float) pct);
+      return NAN;
+    filters:
+      - filter_out: nan
+
+  # MEATER Gen 2 / MEATER Pro battery characteristic
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: meater_probe
+    id: meater_gen2_battery_feed
+    internal: true
+    service_uuid: c9e2746c-59f1-4e54-a0dd-e1e54555cf8b
+    characteristic_uuid: 2adb4877-68d8-4884-bd3c-d83853bf27b8
+    notify: true
+    update_interval: 60s
+    lambda: |-
+      int pct = grill_box::meater_note_battery(x);
+      if (pct >= 0) id(meater_battery).publish_state((float) pct);
+      return NAN;
+    filters:
+      - filter_out: nan
+
+interval:
+  - interval: ${post_interval}
+    then:
+      - lambda: |-
+          id(braai_body) = "";
+          if (!network::is_connected() || (int32_t) (millis() - id(braai_retry_at)) < 0) return;
+          if (id(box_key).size() != 43) return;
+          bool has_data = false;
+          std::string body = grill_box::body(
+              id(gauge_connected).state, id(gauge_temperature).state, id(gauge_battery).state,
+              App.get_name().c_str(), &has_data, "${firmware_version}", "${chip_family}");
+          static uint8_t quiet = 0;
+          if (!has_data && id(box_claimed) && ++quiet % 4 != 0) return;
+          id(braai_body) = body;
+      - if:
+          condition:
+            lambda: return !id(braai_body).empty();
+          then:
+            - http_request.post:
+                url: ${braai_url}
+                request_headers:
+                  Content-Type: application/json
+                  Authorization: !lambda return grill_box::bearer(id(box_key));
+                body: !lambda return id(braai_body);
+                capture_response: true
+                on_response:
+                  - lambda: |-
+                      id(braai_status).publish_state(
+                          response->status_code == 200 ? body : "HTTP " + to_string(response->status_code));
+                      if (response->status_code == 200) {
+                        id(box_claimed) = body.find("unclaimed") == std::string::npos;
+                      }
+                      if (response->status_code == 401 || response->status_code == 429) {
+                        id(braai_retry_at) = millis() + 120000;
+                      }
+                on_error:
+                  - lambda: |-
+                      id(braai_retry_at) = millis() + 30000;
+                      id(braai_status).publish_state("unreachable");

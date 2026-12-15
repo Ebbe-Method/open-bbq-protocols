@@ -1,0 +1,26 @@
+{
+  "name": "@open-bbq/capture-cli",
+  "version": "1.0.0",
+  "description": "Guided 6-stage return-safe BBQ probe capture CLI with ESP32 USB Capture Mode parser and built-in privacy scrubber.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "bbq-capture": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@open-bbq/protocols": "^1.0.0",
+    "@open-bbq/test-harness": "^1.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

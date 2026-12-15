@@ -1,0 +1,11 @@
+# ESP32-C3 (RISC-V single-core DevKitM / SuperMini) overlay for Open BBQ Grill Box
+substitutions:
+  chip_family: "ESP32-C3"
+
+packages:
+  base: !include ../common/base.yaml
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
