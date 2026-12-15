@@ -9,6 +9,7 @@ MIT licensed. Built for [Braai-AI](https://braai.ai), Home Assistant, and the br
 | Path | Description |
 |---|---|
 | [`packages/protocols`](packages/protocols) (`@open-bbq/protocols`) | Runtime-agnostic TypeScript BLE protocol decoders (runs in Deno Edge Functions, Node, and browsers), auto-dispatch registry, declarative JSON passive decoder engine, and reserved v2 controller command schema. |
+| [`packages/cloud-connectors`](packages/cloud-connectors) (`@open-bbq/cloud-connectors`) | Runtime-agnostic TypeScript connectors for official public BBQ cloud REST APIs (**FireBoard v1**, **MEATER Cloud v1**, **Govee Developer API v1**) with request-count cooldown budgeting, optional Web Crypto AES-256-GCM token encryption, and `@open-bbq/protocols` interop. |
 | [`packages/test-harness`](packages/test-harness) (`@open-bbq/test-harness`) | Schema `1.0` Golden Capture Bundle validator, pluggable bench checks (`±0.5°F` accuracy, split-sensor gradient, PII scrubbing, battery/sentinels, thermal coverage), and `SUPPORTED_DEVICES.md` matrix generator. |
 | [`packages/capture-cli`](packages/capture-cli) (`@open-bbq/capture-cli`) | Guided 6-stage return-safe capture CLI (`bbq-capture`) with ESP32 USB Capture Mode stream ingestion and built-in privacy scrubber. |
 | [`firmware/grill-box`](firmware/grill-box) | Modular ESPHome `2026.11.1` (ESP-IDF) firmware for classic **ESP32**, **ESP32-S3**, and **ESP32-C3** with Improv Serial, captive portal, self-pairing, automatic HTTP OTA (boot + daily + safe rollback + Update Now), USB Capture Mode, and additive v2 JSON ingest. |
@@ -65,6 +66,15 @@ const reading = decodeFrame({
 
 console.log(reading?.sensors);
 ```
+
+## Official Cloud REST API Connectors
+
+For Wi-Fi/cloud-connected thermometers that publish official public REST APIs, [`@open-bbq/cloud-connectors`](packages/cloud-connectors/README.md) provides runtime-agnostic adapters for:
+- **FireBoard Cloud REST API v1** (FireBoard 2, Drive, Pro, Spark, Pulse)
+- **MEATER Public Cloud REST API v1** (MEATER Block, Pro XL, MEATER Cloud app)
+- **Govee Official Developer API v1** (Govee Wi-Fi BBQ thermometers & temperature sensors)
+
+> ThermoWorks RFX/Cloud and Traeger WiFIRE are excluded because they do not offer official public APIs.
 
 ## Documentation
 
