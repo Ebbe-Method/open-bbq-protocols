@@ -206,10 +206,17 @@ inline std::string body(bool gauge_ok, float gauge_f, float battery, const char 
     append_comma();
     const MeaterState &m = meater_state();
     const char *proto = m.generation == 2 ? "meater2" : "meater";
+    const std::string svc = m.service_uuid.empty()
+                                ? std::string(m.generation == 2 ? MEATER_GEN2_SERVICE_UUID
+                                                                : MEATER_SERVICE_UUID)
+                                : m.service_uuid;
     out += "{\"protocol\":\"" + std::string(proto) + "\",\"address\":\"" + json_escape(m.address) +
-           "\",\"transport\":\"gatt_notify\",\"serviceUuid\":\"" + std::string(MEATER_SERVICE_UUID) +
-           "\",\"sourceId\":\"" + std::string(MEATER_TEMP_CHAR_UUID) + "\",\"rawHex\":\"" +
-           json_escape(m.raw_hex) + "\"";
+           "\",\"transport\":\"gatt_notify\",\"serviceUuid\":\"" + json_escape(svc) +
+           "\",\"sourceId\":\"" + std::string(MEATER_TEMP_CHAR_UUID) + "\"";
+    if (!m.local_name.empty()) {
+      out += ",\"localName\":\"" + json_escape(m.local_name) + "\"";
+    }
+    out += ",\"rawHex\":\"" + json_escape(m.raw_hex) + "\"";
     if (m.battery >= 0 && m.battery <= 100) {
       snprintf(number, sizeof(number), ",\"battery\":%d", m.battery);
       out += number;

@@ -97,13 +97,18 @@ int main() {
   check(std::fabs(grill_box::meater_state().ambient_f - 249.3f) < 0.5f,
         "Gen 1 ambient temp ~249.3F");
 
-  // Gen 2 / Pro 12-byte 6-sensor payload auto-detect
-  check(grill_box::meater_note_temp("02:4D:45:41:02:01", bytes("780158027803d80418063808"), -62),
-        "Gen 2 MEATER 12-byte payload noted");
+  // Gen 2 / Pro 12-byte 6-sensor signed 1/32°C payload auto-detect + Gen 2 service UUID c9e2746c
+  // [tip=-5.0C (-160=0xFF60), r1=10C, r2=25C, r3=45C, r4=60C (1920=0x0780), ambient=350.0C (11200=0x2BC0)]
+  check(grill_box::meater_note_temp("02:4D:45:41:02:01", bytes("60ff40012003a0058007c02b"), -62,
+                                    grill_box::MEATER_GEN2_SERVICE_UUID, "MEATER 2 Plus"),
+        "Gen 2 MEATER 12-byte signed 1/32C payload noted");
   check(grill_box::meater_state().generation == 2, "12-byte payload auto-detected as Gen 2");
-  check(std::fabs(grill_box::meater_state().tip_f - 75.2f) < 0.2f, "Gen 2 tip temp ~75.2F");
-  check(std::fabs(grill_box::meater_state().ambient_f - 269.6f) < 0.2f,
-        "Gen 2 ambient temp ~269.6F");
+  check(grill_box::meater_state().service_uuid == grill_box::MEATER_GEN2_SERVICE_UUID,
+        "Gen 2 service UUID c9e2746c stored");
+  check(std::fabs(grill_box::meater_state().tip_f - 23.0f) < 0.2f,
+        "Gen 2 negative signed 1/32C tip temp == 23.0F (-5C)");
+  check(std::fabs(grill_box::meater_state().ambient_f - 662.0f) < 0.2f,
+        "Gen 2 high-heat signed 1/32C ambient temp == 662.0F (350C)");
 
   // --- 4. ThermoPro TP938 0x30 BCD & clock sync ---
   auto tp = grill_box::tp938_note("02:54:50:93:08:01", bytes("30055c00000222b5"));
@@ -122,12 +127,12 @@ int main() {
                                     &matched),
         "Combustion 0x09C7 captured passively");
   check(matched == "combustion", "Combustion protocol matched");
-  check(grill_box::note_passive_mfg("02:47:56:50:55:01", 0x0301, "Govee_H5055",
-                                    bytes("00005f030016000000000000170000000000"), -60, &matched),
-        "Govee H5055 captured passively");
+  check(grill_box::note_passive_mfg("02:47:56:50:55:01", 0xEC88, "Govee_H5055",
+                                    bytes("00004b0c008a020000000000390300000000"), -60, &matched),
+        "Govee H5055 (0xEC88) captured passively");
   check(matched == "govee_h5055", "Govee H5055 protocol matched");
   check(grill_box::note_passive_mfg("02:49:4E:4B:00:01", 0x0000, "iBBQ",
-                                    bytes("02494e4b00016c02bf04f6fff6ff"), -63, &matched),
+                                    bytes("000002494e4b00015802f6ff"), -63, &matched),
         "Inkbird iBBQ captured passively");
   check(matched == "inkbird_ibbq", "Inkbird iBBQ protocol matched");
 
@@ -149,6 +154,8 @@ int main() {
         "devices[] includes thermopro_tp938");
   check(json.find("\"protocol\":\"chefiq\"") != std::string::npos, "devices[] includes chefiq");
   check(json.find("\"protocol\":\"meater2\"") != std::string::npos, "devices[] includes meater2");
+  check(json.find("c9e2746c-59f1-4e54-a0dd-e1e54555cf8b") != std::string::npos,
+        "devices[] includes MEATER Gen 2 serviceUuid");
   check(json.find("\"protocol\":\"combustion\"") != std::string::npos,
         "devices[] includes combustion");
   check(json.find("\"protocol\":\"govee_h5055\"") != std::string::npos,

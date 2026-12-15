@@ -1,5 +1,5 @@
 // Passive BLE advertisement capture store for Class A / broadcast multi-brand
-// thermometers: Combustion Inc. (0x09C7), Govee H5055 (0x0301 / Govee_H5055),
+// thermometers: Combustion Inc. (0x09C7), Govee H5055 (0xEC88 / 0x88EC / 0x0301 / Govee_H5055),
 // and Inkbird iBBQ (iBBQ / xBBQ / IBT-*).
 #pragma once
 
@@ -38,14 +38,14 @@ inline std::map<std::string, PassiveDevice> &passive_devices() {
 inline std::string identify_passive_protocol(uint16_t company_id, const std::string &local_name,
                                              size_t data_len) {
   if (company_id == 0x09C7 && data_len >= 18) return "combustion";
-  if ((company_id == 0x0301 || company_id == 0xEC88) && data_len >= 18) {
+  if ((company_id == 0xEC88 || company_id == 0x88EC || company_id == 0x0301) && data_len >= 14) {
     if (local_name.empty() || local_name.compare(0, 11, "Govee_H5055") == 0 ||
         local_name.compare(0, 7, "GVH5055") == 0) {
       return "govee_h5055";
     }
   }
   if (local_name.compare(0, 11, "Govee_H5055") == 0 || local_name.compare(0, 7, "GVH5055") == 0) {
-    if (data_len >= 18) return "govee_h5055";
+    if (data_len >= 14) return "govee_h5055";
   }
   if (local_name.compare(0, 4, "iBBQ") == 0 || local_name.compare(0, 4, "xBBQ") == 0 ||
       local_name.compare(0, 4, "IBT-") == 0) {

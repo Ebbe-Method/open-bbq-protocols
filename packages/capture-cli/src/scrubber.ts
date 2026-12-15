@@ -37,6 +37,31 @@ export function hashSerial(serial: string, salt = 'open-bbq-protocols-v1'): stri
 }
 
 /**
+ * Deterministically anonymize a 4-byte binary serial (e.g., Combustion Inc. 0x09C7
+ * manufacturer bytes 1..4) while preserving temperature bytes and cross-frame correlation.
+ */
+function scrubCombustionSerial(hex: string, salt: string): string {
+  const lower = hex.toLowerCase();
+  const hasCompanyPrefix = lower.length >= 40 && lower.startsWith('c709');
+  const serialOffsetChars = hasCompanyPrefix ? 6 : 2;
+  const minChars = hasCompanyPrefix ? 40 : 36;
+  if (lower.length < minChars) return lower;
+  const productTypeHex = lower.slice(serialOffsetChars - 2, serialOffsetChars);
+  if (productTypeHex !== '01') return lower;
+
+  const origSerialHex = lower.slice(serialOffsetChars, serialOffsetChars + 8);
+  const hashedSerialHex = createHash('sha256')
+    .update(`${salt}:combustion-serial:${origSerialHex}`)
+    .digest('hex')
+    .slice(0, 8);
+  return (
+    lower.slice(0, serialOffsetChars) +
+    hashedSerialHex +
+    lower.slice(serialOffsetChars + 8)
+  );
+}
+
+/**
  * Scrub MAC addresses, emails, IPv4 addresses, Bearer tokens, and Wi-Fi secrets from arbitrary text.
  */
 export function scrubText(text: string, options: ScrubOptions = {}): string {
@@ -50,8 +75,11 @@ export function scrubText(text: string, options: ScrubOptions = {}): string {
 }
 
 /**
- * Scrub a single CaptureSample (hashes frame.address, replaces embedded MAC bytes inside
- * rawHex/statusHex if the original address appears verbatim, and scrubs description text).
+ * Scrub a single CaptureSample:
+ * - hashes frame.address into a locally-administered MAC
+ * - replaces verbatim embedded MAC bytes in rawHex/statusHex
+ * - protocol-aware anonymization of binary device serials (e.g. Combustion 0x09C7 bytes 1..4)
+ * - scrubs description and localName text
  */
 export function scrubSample(sample: CaptureSample, options: ScrubOptions = {}): CaptureSample {
   const salt = options.salt ?? 'open-bbq-protocols-v1';
@@ -60,13 +88,20 @@ export function scrubSample(sample: CaptureSample, options: ScrubOptions = {}): 
   const scrubbedMac = hashMacAddress(origMac, salt);
   const scrubbedCompact = scrubbedMac.replace(/:/g, '').toLowerCase();
 
-  const replaceEmbeddedMac = (hex?: string): string | undefined => {
+  const isCombustion =
+    sample.frame.protocol?.toLowerCase() === 'combustion' ||
+    sample.frame.companyId?.toLowerCase() === '09c7';
+
+  const replaceEmbeddedIdentifiers = (hex?: string, isPrimaryRaw = false): string | undefined => {
     if (!hex) return undefined;
-    const lower = hex.toLowerCase();
-    if (origCompact.length === 12 && lower.includes(origCompact)) {
-      return lower.split(origCompact).join(scrubbedCompact);
+    let out = hex.toLowerCase();
+    if (origCompact.length === 12 && out.includes(origCompact)) {
+      out = out.split(origCompact).join(scrubbedCompact);
     }
-    return lower;
+    if (isPrimaryRaw && isCombustion) {
+      out = scrubCombustionSerial(out, salt);
+    }
+    return out;
   };
 
   return {
@@ -75,8 +110,8 @@ export function scrubSample(sample: CaptureSample, options: ScrubOptions = {}): 
     frame: {
       ...sample.frame,
       address: scrubbedMac,
-      rawHex: replaceEmbeddedMac(sample.frame.rawHex),
-      statusHex: replaceEmbeddedMac(sample.frame.statusHex),
+      rawHex: replaceEmbeddedIdentifiers(sample.frame.rawHex, true),
+      statusHex: replaceEmbeddedIdentifiers(sample.frame.statusHex, false),
       localName: sample.frame.localName ? scrubText(sample.frame.localName, options) : undefined,
     },
   };

@@ -2,6 +2,7 @@ import {
   clampBattery,
   hexToBytes,
   makeSensorFromC,
+  makeSensorFromF,
   normalizeCompanyId,
   normalizeUuid,
   readInt16LE,
@@ -15,46 +16,102 @@ import type {
 } from '../types.js';
 
 export const GOVEE_H5055_SERVICE_UUID = '00005550-0000-1000-8000-00805f9b34fb';
-export const GOVEE_H5055_COMPANY_IDS = ['0301', 'ec88'] as const;
+export const GOVEE_H5055_COMPANY_IDS = ['ec88', '88ec', '0301'] as const;
 
-interface ProbePairSpec {
-  first: { role: SensorRole; mask: number };
-  second: { role: SensorRole; mask: number };
+const PROBE_ROLES: readonly SensorRole[] = [
+  'probe1',
+  'probe2',
+  'probe3',
+  'probe4',
+  'probe5',
+  'probe6',
+];
+
+function isUnpluggedGoveeTemp(rawTenthsC: number): boolean {
+  return (
+    rawTenthsC === 0x7fff ||
+    rawTenthsC === -32768 ||
+    rawTenthsC === -1 ||
+    rawTenthsC < -450 ||
+    rawTenthsC > 3150
+  );
 }
 
 /**
- * Probe group mapping matching govee-ble H5055 `SIX_PROBES_MAPPING`:
- * `sensor_ids & 0xC0` selects which pair of the 6 probe jacks is carried in this frame,
- * and the low 6 bits indicate which probes are plugged in.
- */
-const SIX_PROBES_MAPPING: Record<number, ProbePairSpec> = {
-  0x00: {
-    first: { role: 'probe1', mask: 0x01 },
-    second: { role: 'probe2', mask: 0x02 },
-  },
-  0x40: {
-    first: { role: 'probe3', mask: 0x04 },
-    second: { role: 'probe4', mask: 0x08 },
-  },
-  0x80: {
-    first: { role: 'probe5', mask: 0x10 },
-    second: { role: 'probe6', mask: 0x20 },
-  },
-};
-
-function isUnpluggedGoveeTemp(raw: number): boolean {
-  return raw === -1 || raw === 0x7fff || raw === -32768 || raw < -40 || raw > 350;
-}
-
-/**
- * Decode Govee H5055 passive BLE manufacturer payload (18-byte payload after company ID,
- * or 20-byte payload including the 2-byte 0x0301 / 0xEC88 prefix):
+ * Decode Govee H5055 passive BLE multi-probe advertisement payload.
+ *
+ * Open-source H5055 layout (govee-ble / Theengs Decoder, parity with Braai-AI PR #375):
+ * - Optional 2-byte company/header prefix (`03 01`, `01 03`, or `88 ec`) stripped if length >= 20
  * - byte 2: battery percent (lower 7 bits, 0..100)
- * - byte 3: sensor_ids (bits 7..6 = probe pair group, bits 5..0 = active probe bitmask)
- * - bytes 5..17: packed `<hhhchhh`:
- *     - offset 5 (int16 LE): first probe temp in °C (low alarm @7, high alarm @9, ctrl @11)
- *     - offset 12 (int16 LE): second probe temp in °C (low alarm @14, high alarm @16)
+ * - byte 3: active probe pair bitmask:
+ *   - 0x01 / 0x02 => probe1 & probe2
+ *   - 0x04 / 0x08 => probe3 & probe4
+ *   - 0x10 / 0x20 => probe5 & probe6
+ *   (upper group bits 0x40 / 0x80 are tolerated transparently)
+ * - bytes 5..17: packed `<hhhchhh` (probe A current/low/high, sep, probe B current/low/high)
+ *   as signed int16 LE in tenths of °C (`raw / 10`). Sentinels (`0x7FFF`, `-32768`, `-1`) are unplugged.
  */
+export function decodeGoveeH5055Bytes(
+  rawBytes: Uint8Array,
+): { sensors: DecodedSensor[]; batteryPct?: number } | null {
+  if (rawBytes.length < 14) return null;
+
+  let data = rawBytes;
+  if (
+    rawBytes.length >= 20 &&
+    ((rawBytes[0] === 0x03 && rawBytes[1] === 0x01) ||
+      (rawBytes[0] === 0x01 && rawBytes[1] === 0x03) ||
+      (rawBytes[0] === 0x88 && rawBytes[1] === 0xec))
+  ) {
+    data = rawBytes.subarray(2);
+  }
+  if (data.length < 14) return null;
+
+  const rawBattery = data[2]! & 0x7f;
+  const batteryPct = rawBattery <= 100 ? rawBattery : undefined;
+  const selector = data[3]!;
+
+  let baseIndex: number;
+  let hasA: boolean;
+  let hasB: boolean;
+
+  if (selector & 0x30) {
+    baseIndex = 4;
+    hasA = (selector & 0x10) !== 0;
+    hasB = (selector & 0x20) !== 0;
+  } else if (selector & 0x0c) {
+    baseIndex = 2;
+    hasA = (selector & 0x04) !== 0;
+    hasB = (selector & 0x08) !== 0;
+  } else if (selector & 0x03) {
+    baseIndex = 0;
+    hasA = (selector & 0x01) !== 0;
+    hasB = (selector & 0x02) !== 0;
+  } else {
+    return null;
+  }
+
+  const readProbe = (offset: number, role: SensorRole): DecodedSensor | null => {
+    if (offset + 2 > data.length) return null;
+    const raw = readInt16LE(data, offset);
+    if (isUnpluggedGoveeTemp(raw)) return null;
+    return makeSensorFromC(role, raw / 10);
+  };
+
+  const sensors: DecodedSensor[] = [];
+  if (hasA) {
+    const a = readProbe(5, PROBE_ROLES[baseIndex]!);
+    if (a) sensors.push(a);
+  }
+  if (hasB && data.length >= 14) {
+    const b = readProbe(12, PROBE_ROLES[baseIndex + 1]!);
+    if (b) sensors.push(b);
+  }
+
+  if (sensors.length === 0 && batteryPct === undefined) return null;
+  return batteryPct !== undefined ? { sensors, batteryPct } : { sensors };
+}
+
 export const goveeH5055Decoder: ProtocolDecoder = {
   id: 'govee_h5055',
   aliases: ['govee', 'h5055'],
@@ -69,62 +126,55 @@ export const goveeH5055Decoder: ProtocolDecoder = {
     if (proto === 'govee_h5055' || proto === 'govee' || proto === 'h5055') return true;
     if (normalizeUuid(frame.serviceUuid) === GOVEE_H5055_SERVICE_UUID) return true;
     const cid = normalizeCompanyId(frame.companyId);
-    if (cid === '0301') return true;
+    if (cid === 'ec88' || cid === '88ec' || cid === '0301') return true;
     const name = frame.localName?.toUpperCase();
     if (name && (name.startsWith('GOVEE_H5055') || name.startsWith('GVH5055'))) return true;
     return false;
   },
 
   decode(frame: RawFrame): DecodedDeviceReading | null {
-    if (!frame.rawHex) return null;
-    const rawBytes = hexToBytes(frame.rawHex);
-    if (!rawBytes || rawBytes.length < 18) return null;
-
-    // Strip optional leading 2-byte company/header prefix if caller sent 20 bytes
-    let data = rawBytes;
-    if (
-      rawBytes.length >= 20 &&
-      ((rawBytes[0] === 0x03 && rawBytes[1] === 0x01) ||
-        (rawBytes[0] === 0x01 && rawBytes[1] === 0x03) ||
-        (rawBytes[0] === 0x88 && rawBytes[1] === 0xec))
-    ) {
-      data = rawBytes.subarray(2);
+    if (frame.rawHex) {
+      const rawBytes = hexToBytes(frame.rawHex);
+      if (!rawBytes) return null;
+      const parsed = decodeGoveeH5055Bytes(rawBytes);
+      if (!parsed) return null;
+      const batteryPct = clampBattery(frame.battery) ?? parsed.batteryPct;
+      if (parsed.sensors.length === 0 && batteryPct === undefined) return null;
+      const reading: DecodedDeviceReading = {
+        protocol: 'govee_h5055',
+        brand: 'Govee',
+        model: frame.model ?? 'H5055',
+        kind: 'probe',
+        address: frame.address.toUpperCase(),
+        sensors: parsed.sensors,
+      };
+      if (batteryPct !== undefined) reading.batteryPct = batteryPct;
+      return reading;
     }
-    if (data.length < 18) return null;
 
-    const rawBattery = data[2]! & 0x7f;
-    const batteryPct = clampBattery(frame.battery) ?? (rawBattery <= 100 ? rawBattery : undefined);
-    const sensorIds = data[3]!;
-    const group = SIX_PROBES_MAPPING[sensorIds & 0xc0];
-    if (!group) return null;
-
-    const sensors: DecodedSensor[] = [];
-
-    if ((sensorIds & group.first.mask) !== 0) {
-      const temp1 = readInt16LE(data, 5);
-      if (!isUnpluggedGoveeTemp(temp1)) {
-        sensors.push(makeSensorFromC(group.first.role, temp1));
+    if (frame.normalized && frame.normalized.sensors.length > 0) {
+      const sensors: DecodedSensor[] = [];
+      for (const s of frame.normalized.sensors) {
+        if (typeof s.tempC === 'number' && Number.isFinite(s.tempC)) {
+          sensors.push(makeSensorFromC(s.slot, s.tempC));
+        } else if (typeof s.tempF === 'number' && Number.isFinite(s.tempF)) {
+          sensors.push(makeSensorFromF(s.slot, s.tempF));
+        }
       }
+      if (sensors.length === 0) return null;
+      const batteryPct = clampBattery(frame.battery ?? frame.normalized.batteryPct);
+      const reading: DecodedDeviceReading = {
+        protocol: 'govee_h5055',
+        brand: 'Govee',
+        model: frame.model ?? frame.normalized.model ?? 'H5055',
+        kind: frame.normalized.kind ?? 'probe',
+        address: frame.address.toUpperCase(),
+        sensors,
+      };
+      if (batteryPct !== undefined) reading.batteryPct = batteryPct;
+      return reading;
     }
 
-    if ((sensorIds & group.second.mask) !== 0) {
-      const temp2 = readInt16LE(data, 12);
-      if (!isUnpluggedGoveeTemp(temp2)) {
-        sensors.push(makeSensorFromC(group.second.role, temp2));
-      }
-    }
-
-    if (sensors.length === 0 && batteryPct === undefined) return null;
-
-    const reading: DecodedDeviceReading = {
-      protocol: 'govee_h5055',
-      brand: 'Govee',
-      model: frame.model ?? 'H5055',
-      kind: 'probe',
-      address: frame.address.toUpperCase(),
-      sensors,
-    };
-    if (batteryPct !== undefined) reading.batteryPct = batteryPct;
-    return reading;
+    return null;
   },
 };

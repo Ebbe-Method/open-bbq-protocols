@@ -70,3 +70,8 @@ export function decodeFrame(frame: RawFrame): DecodedDeviceReading | null {
 export function resolveDecoder(frame: RawFrame): ProtocolDecoder | undefined {
   return defaultRegistry.resolve(frame);
 }
+
+// Parity aliases for direct 1-line import swap in Braai-AI
+export const decodeDeviceFrame = decodeFrame;
+export const findDecoder = (frame: RawFrame): ProtocolDecoder | null =>
+  defaultRegistry.resolve(frame) ?? null;

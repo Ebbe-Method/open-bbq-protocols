@@ -115,21 +115,76 @@ async function runGuidedCapture(serialLogPath?: string, outRoot = 'fixtures'): P
       );
       const battStr = (await rl.question('Expected battery % (optional, 0-100): ')).trim();
       const batteryPct = battStr.length > 0 && Number.isFinite(Number(battStr)) ? Number(battStr) : undefined;
+      const unmeasuredStr = (
+        await rl.question('Unmeasured/unplugged roles (optional comma-separated, e.g. probe3,probe4): ')
+      ).trim();
+      const unmeasuredRoles = unmeasuredStr
+        ? (unmeasuredStr
+            .split(',')
+            .map((r) => r.trim())
+            .filter(Boolean) as CaptureSample['expected']['unmeasuredRoles'])
+        : undefined;
+      const dockedStr = (await rl.question('Docked state? [true/false/blank]: ')).trim().toLowerCase();
+      const docked = dockedStr === 'true' ? true : dockedStr === 'false' ? false : undefined;
+
+      const resolvedFrame = defaultEvent
+        ? { ...defaultEvent.frame, address, rawHex }
+        : {
+            address,
+            transport: protocolClass === 'A' ? ('ble_mfg' as const) : ('gatt_notify' as const),
+            rawHex,
+          };
 
       samples.push({
         timestamp: defaultEvent?.timestamp ?? new Date().toISOString(),
         stage: guide.stage as BenchStage,
         description: guide.title,
-        frame: defaultEvent?.frame ?? {
-          address,
-          transport: protocolClass === 'A' ? 'ble_mfg' : 'gatt_notify',
-          rawHex,
-        },
+        frame: resolvedFrame,
         expected: {
           sensors: parseSensorInputs(sensorsStr),
           ...(batteryPct !== undefined ? { batteryPct } : {}),
+          ...(unmeasuredRoles && unmeasuredRoles.length > 0 ? { unmeasuredRoles } : {}),
+          ...(docked !== undefined ? { docked } : {}),
         },
       });
+    }
+
+    const addSentinel = (
+      await rl.question('\nRecord an extra sentinel/unplugged sample (recommended for CI validation)? [y/N]: ')
+    )
+      .trim()
+      .toLowerCase()
+      .startsWith('y');
+    if (addSentinel) {
+      const sentinelHex = (await rl.question('Sentinel raw payload hex: ')).trim();
+      if (sentinelHex) {
+        const sentinelAddr =
+          (await rl.question('Device MAC (will be scrubbed): ')).trim() ||
+          samples[0]?.frame.address ||
+          '02:00:00:00:00:01';
+        const unmeasuredStr = (
+          await rl.question('Unmeasured/unplugged roles (comma-separated, e.g. ring1,ring2): ')
+        ).trim();
+        const unmeasuredRoles = unmeasuredStr
+          ? (unmeasuredStr
+              .split(',')
+              .map((r) => r.trim())
+              .filter(Boolean) as CaptureSample['expected']['unmeasuredRoles'])
+          : undefined;
+        samples.push({
+          timestamp: new Date().toISOString(),
+          stage: 'sentinel',
+          description: 'Unplugged / unmeasured sentinel verification',
+          frame: {
+            address: sentinelAddr,
+            transport: protocolClass === 'A' ? 'ble_mfg' : 'gatt_notify',
+            rawHex: sentinelHex,
+          },
+          expected: {
+            ...(unmeasuredRoles && unmeasuredRoles.length > 0 ? { unmeasuredRoles } : {}),
+          },
+        });
+      }
     }
 
     const brandSlug = brand.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');

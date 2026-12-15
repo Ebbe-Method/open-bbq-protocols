@@ -77,6 +77,9 @@ update:
     name: Firmware Update
     source: ${ota_manifest_url}
     update_interval: 24h
+    on_update_available:
+      then:
+        - update.perform: firmware_update
 
 button:
   - platform: template
@@ -86,8 +89,9 @@ button:
     on_press:
       then:
         - component.update: firmware_update
-        - delay: 3s
-        - update.perform: firmware_update
+        - update.perform:
+            id: firmware_update
+            force_update: false
 
 globals:
   - id: braai_retry_at
@@ -105,6 +109,9 @@ globals:
     type: bool
     restore_value: no
     initial_value: "false"
+  - id: meater_name
+    type: std::string
+    restore_value: no
 
 esp32_ble:
   max_connections: 3
@@ -129,15 +136,30 @@ esp32_ble_tracker:
               id(tempgauge).set_address(x.address_uint64());
             }
 
-            // 2. MEATER Gen 1 & Gen 2 auto-discovery with backoff rationing + pause toggle
+            // 2. MEATER Gen 1 (a75cc7fc) & Gen 2 (c9e2746c) auto-discovery with backoff + pause toggle
             bool meater_idle = id(meater_probe).state() == esp32_ble_tracker::ClientState::IDLE;
             if (grill_box::meater_stand_down(meater_idle)) {
               id(meater_probe).set_enabled(false);
             }
-            if (id(connect_meater).state && meater_idle && grill_box::is_meater_name(name) &&
-                grill_box::meater_try()) {
-              id(meater_probe).set_address(x.address_uint64());
-              id(meater_probe).set_enabled(true);
+            if (id(connect_meater).state && meater_idle) {
+              bool is_meater = grill_box::is_meater_name(name);
+              if (!is_meater) {
+                static const auto meater_gen1_svc =
+                    esphome::ble_device_base::ESPBTUUID::from_raw(grill_box::MEATER_SERVICE_UUID);
+                static const auto meater_gen2_svc =
+                    esphome::ble_device_base::ESPBTUUID::from_raw(grill_box::MEATER_GEN2_SERVICE_UUID);
+                for (auto svc : x.get_service_uuids()) {
+                  if (svc == meater_gen1_svc || svc == meater_gen2_svc) {
+                    is_meater = true;
+                    break;
+                  }
+                }
+              }
+              if (is_meater && grill_box::meater_try()) {
+                id(meater_name) = name;
+                id(meater_probe).set_address(x.address_uint64());
+                id(meater_probe).set_enabled(true);
+              }
             }
 
             // 3. Chef iQ hub backoff stand-down
@@ -419,6 +441,14 @@ sensor:
             value: [0x30, 0x00, 0x30]
 
   - platform: template
+    id: meater_tip_temperature
+    name: MEATER tip temperature
+    unit_of_measurement: "°F"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+
+  - platform: template
     id: meater_ambient_temperature
     name: MEATER ambient temperature
     unit_of_measurement: "°F"
@@ -426,22 +456,30 @@ sensor:
     state_class: measurement
     accuracy_decimals: 1
 
+  - platform: template
+    id: meater_battery
+    name: MEATER battery
+    unit_of_measurement: "%"
+    device_class: battery
+    accuracy_decimals: 0
+
+  # MEATER Gen 1 (service a75cc7fc) temperature notifications
   - platform: ble_client
     type: characteristic
     ble_client_id: meater_probe
-    id: meater_tip_temperature
-    name: MEATER tip temperature
+    id: meater_gen1_temp_feed
+    internal: true
+    update_interval: never
     service_uuid: a75cc7fc-c956-488f-ac2a-2dbc08b63a04
     characteristic_uuid: 7edda774-045e-4bbf-909b-45d1991a2876
     notify: true
-    unit_of_measurement: "°F"
-    device_class: temperature
-    state_class: measurement
-    accuracy_decimals: 1
     lambda: |-
       std::string addr = id(meater_probe).address_str();
-      if (!grill_box::meater_note_temp(addr, x)) return NAN;
+      if (!grill_box::meater_note_temp(addr, x, 0, grill_box::MEATER_SERVICE_UUID, id(meater_name))) {
+        return NAN;
+      }
       const auto &st = grill_box::meater_state();
+      if (!std::isnan(st.tip_f)) id(meater_tip_temperature).publish_state(st.tip_f);
       if (!std::isnan(st.ambient_f)) id(meater_ambient_temperature).publish_state(st.ambient_f);
       if (id(usb_capture_mode).state) {
         std::string line = grill_box::format_usb_capture_line(
@@ -449,25 +487,68 @@ sensor:
             grill_box::MEATER_TEMP_CHAR_UUID, st.rssi);
         ESP_LOGI("capture", "%s", line.c_str());
       }
-      return st.tip_f;
+      return NAN;
     filters:
       - filter_out: nan
 
+  # MEATER Gen 2 / MEATER Pro (service c9e2746c) 6-sensor signed 1/32°C notifications
   - platform: ble_client
     type: characteristic
     ble_client_id: meater_probe
-    id: meater_battery
-    name: MEATER battery
+    id: meater_gen2_temp_feed
+    internal: true
+    update_interval: never
+    service_uuid: c9e2746c-59f1-4e54-a0dd-e1e54555cf8b
+    characteristic_uuid: 7edda774-045e-4bbf-909b-45d1991a2876
+    notify: true
+    lambda: |-
+      std::string addr = id(meater_probe).address_str();
+      if (!grill_box::meater_note_temp(addr, x, 0, grill_box::MEATER_GEN2_SERVICE_UUID, id(meater_name))) {
+        return NAN;
+      }
+      const auto &st = grill_box::meater_state();
+      if (!std::isnan(st.tip_f)) id(meater_tip_temperature).publish_state(st.tip_f);
+      if (!std::isnan(st.ambient_f)) id(meater_ambient_temperature).publish_state(st.ambient_f);
+      if (id(usb_capture_mode).state) {
+        std::string line = grill_box::format_usb_capture_line(
+            "meater2", addr, "gatt_notify", st.raw_hex, "", grill_box::MEATER_TEMP_CHAR_UUID, st.rssi);
+        ESP_LOGI("capture", "%s", line.c_str());
+      }
+      return NAN;
+    filters:
+      - filter_out: nan
+
+  # MEATER Gen 1 battery characteristic
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: meater_probe
+    id: meater_gen1_battery_feed
+    internal: true
     service_uuid: a75cc7fc-c956-488f-ac2a-2dbc08b63a04
     characteristic_uuid: 2adb4877-68d8-4884-bd3c-d83853bf27b8
     notify: true
     update_interval: 60s
-    unit_of_measurement: "%"
-    device_class: battery
-    accuracy_decimals: 0
     lambda: |-
       int pct = grill_box::meater_note_battery(x);
-      return pct >= 0 ? (float) pct : NAN;
+      if (pct >= 0) id(meater_battery).publish_state((float) pct);
+      return NAN;
+    filters:
+      - filter_out: nan
+
+  # MEATER Gen 2 / MEATER Pro battery characteristic
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: meater_probe
+    id: meater_gen2_battery_feed
+    internal: true
+    service_uuid: c9e2746c-59f1-4e54-a0dd-e1e54555cf8b
+    characteristic_uuid: 2adb4877-68d8-4884-bd3c-d83853bf27b8
+    notify: true
+    update_interval: 60s
+    lambda: |-
+      int pct = grill_box::meater_note_battery(x);
+      if (pct >= 0) id(meater_battery).publish_state((float) pct);
+      return NAN;
     filters:
       - filter_out: nan
 

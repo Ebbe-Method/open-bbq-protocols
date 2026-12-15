@@ -118,6 +118,16 @@ jobs:
           md5_s3=$(cat dist-firmware/braai-box-esp32-s3.ota.md5)
           md5_c3=$(cat dist-firmware/braai-box-esp32-c3.ota.md5)
 
+          # Rename binaries to match the exact versioned paths emitted in both manifests
+          for chip in esp32 esp32-s3 esp32-c3; do
+            mv "dist-firmware/braai-box-${chip}.factory.bin" \
+              "dist-firmware/braai-box-${version}-${short}-${chip}.factory.bin"
+            mv "dist-firmware/braai-box-${chip}.ota.bin" \
+              "dist-firmware/braai-box-${version}-${short}-${chip}.ota.bin"
+            mv "dist-firmware/braai-box-${chip}.ota.md5" \
+              "dist-firmware/braai-box-${version}-${short}-${chip}.ota.md5"
+          done
+
           jq -n \
             --arg version "${version} (${short})" \
             --arg f_esp32 "braai-box-${version}-${short}-esp32.factory.bin" \

@@ -1,4 +1,11 @@
-import type { RawFrame, TransportKind } from '@open-bbq/protocols';
+import type {
+  DeviceKind,
+  NormalizedDevicePayload,
+  NormalizedSensorInput,
+  RawFrame,
+  SensorRole,
+  TransportKind,
+} from '@open-bbq/protocols';
 
 export const USB_CAPTURE_PREFIX = 'BBQ_CAPTURE_V1 ';
 
@@ -15,11 +22,47 @@ const VALID_TRANSPORTS = new Set<string>([
   'normalized',
 ]);
 
+const VALID_KINDS = new Set<string>(['probe', 'gauge', 'controller']);
+
+function parseNormalizedObject(raw: unknown): NormalizedDevicePayload | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.sensors) || obj.sensors.length === 0) return undefined;
+
+  const sensors: NormalizedSensorInput[] = [];
+  for (const item of obj.sensors) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return undefined;
+    const s = item as Record<string, unknown>;
+    if (typeof s.slot !== 'string' || s.slot.trim().length === 0) return undefined;
+    const hasC = typeof s.tempC === 'number' && Number.isFinite(s.tempC);
+    const hasF = typeof s.tempF === 'number' && Number.isFinite(s.tempF);
+    if (!hasC && !hasF) return undefined;
+    sensors.push({
+      slot: s.slot as SensorRole,
+      ...(hasC ? { tempC: s.tempC as number } : {}),
+      ...(hasF ? { tempF: s.tempF as number } : {}),
+    });
+  }
+
+  const kind: DeviceKind =
+    typeof obj.kind === 'string' && VALID_KINDS.has(obj.kind) ? (obj.kind as DeviceKind) : 'probe';
+
+  const normalized: NormalizedDevicePayload = { kind, sensors };
+  if (typeof obj.batteryPct === 'number' && Number.isFinite(obj.batteryPct)) {
+    normalized.batteryPct = obj.batteryPct;
+  }
+  if (typeof obj.docked === 'boolean') normalized.docked = obj.docked;
+  if (typeof obj.model === 'string' && obj.model.trim().length > 0) {
+    normalized.model = obj.model.trim();
+  }
+  return normalized;
+}
+
 /**
  * Parse a single line emitted by the ESP32 Grill Box in USB Capture Mode.
  * Format:
  *   BBQ_CAPTURE_V1 {"ts":"2026-12-14T10:00:00Z","protocol":"meater","address":"AA:BB:...","transport":"gatt_notify","sourceId":"7edda774-...","rawHex":"...","rssi":-62}
- * Also tolerates ESPHome log prefixes before `BBQ_CAPTURE_V1 `.
+ * Also tolerates ESPHome log prefixes before `BBQ_CAPTURE_V1 ` and preserves valid `normalized` payloads.
  */
 export function parseUsbCaptureLine(line: string, fallbackIso?: string): SerialCaptureEvent | null {
   const idx = line.indexOf(USB_CAPTURE_PREFIX);
@@ -37,7 +80,9 @@ export function parseUsbCaptureLine(line: string, fallbackIso?: string): SerialC
 
   if (typeof parsed.address !== 'string' || parsed.address.trim().length === 0) return null;
   if (typeof parsed.transport !== 'string' || !VALID_TRANSPORTS.has(parsed.transport)) return null;
-  if (typeof parsed.rawHex !== 'string' && !parsed.normalized) return null;
+
+  const normalized = parseNormalizedObject(parsed.normalized);
+  if (typeof parsed.rawHex !== 'string' && !normalized) return null;
 
   const timestamp =
     typeof parsed.ts === 'string' && !Number.isNaN(Date.parse(parsed.ts))
@@ -60,6 +105,7 @@ export function parseUsbCaptureLine(line: string, fallbackIso?: string): SerialC
   if (typeof parsed.firmwareRev === 'string') frame.firmwareRev = parsed.firmwareRev;
   if (typeof parsed.model === 'string') frame.model = parsed.model;
   if (typeof parsed.rssi === 'number') frame.rssi = parsed.rssi;
+  if (normalized) frame.normalized = normalized;
 
   return { timestamp, frame };
 }
