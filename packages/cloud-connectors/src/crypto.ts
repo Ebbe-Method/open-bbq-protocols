@@ -27,12 +27,20 @@ export class CloudConnectorCryptoError extends Error {
   }
 }
 
+function stripTrailingEquals(input: string): string {
+  let end = input.length;
+  while (end > 0 && input.charCodeAt(end - 1) === 61 /* '=' */) {
+    end -= 1;
+  }
+  return end === input.length ? input : input.slice(0, end);
+}
+
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 1) {
     binary += String.fromCharCode(bytes[i]!);
   }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  return stripTrailingEquals(btoa(binary).replace(/\+/g, "-").replace(/\//g, "_"));
 }
 
 function base64UrlToBytes(input: string): Uint8Array {
@@ -70,7 +78,7 @@ export function decodeEncryptionKey(keyMaterial: string | null | undefined): Uin
   if (/^[0-9a-fA-F]{64}$/.test(trimmed)) {
     bytes = hexToBytes(trimmed);
   } else {
-    const normalized = trimmed.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+    const normalized = stripTrailingEquals(trimmed.replace(/\+/g, "-").replace(/\//g, "_"));
     try {
       bytes = base64UrlToBytes(normalized);
     } catch {
