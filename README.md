@@ -29,6 +29,33 @@ v1 includes decoders and reference fixtures for:
 
 > **v2 Smart Grill Controllers:** v1 focuses on read-only temperature sensors, while reserving an explicit `capabilities` and `commands` schema namespace in `@open-bbq/protocols` for future bidirectional smart grill controllers with mandatory safety guardrails.
 
+## Installing `@open-bbq/protocols`
+
+### npm via GitHub Release Tarball (Zero npm Setup)
+
+Install the pinned `v1.0.0` release tarball directly — no npm registry account or `.npmrc` token required:
+
+```bash
+npm install https://github.com/Ebbe-Method/open-bbq-protocols/releases/download/v1.0.0/open-bbq-protocols-1.0.0.tgz
+```
+
+### Deno / Supabase Edge Functions (Pinned Single-File ESM)
+
+Import the zero-dependency single-file ES2022 bundle alongside its matching `.d.ts` declaration file from the immutable GitHub Release URL (no flaky third-party CDN):
+
+```ts
+// @ts-types="https://github.com/Ebbe-Method/open-bbq-protocols/releases/download/v1.0.0/open-bbq-protocols-1.0.0.d.ts"
+export * from "https://github.com/Ebbe-Method/open-bbq-protocols/releases/download/v1.0.0/open-bbq-protocols-1.0.0.mjs";
+```
+
+### Automated npm OIDC Trusted Publishing (Opt-In)
+
+The release workflow ([`.github/workflows/release.yml`](.github/workflows/release.yml)) automatically builds and attaches `open-bbq-protocols-<version>.tgz`, `open-bbq-protocols-<version>.mjs`, `open-bbq-protocols-<version>.d.ts`, and `SHA256SUMS.txt` on every `v*` tag push. Its `publish-npm` job is skipped by default until enabled:
+
+1. Ensure the initial `@open-bbq/protocols` package exists on npmjs.com, then in its package settings add a **Trusted Publisher** for GitHub repository `Ebbe-Method/open-bbq-protocols` and workflow filename `release.yml`.
+2. In GitHub repository **Settings → Secrets and variables → Actions → Variables**, create repository variable `ENABLE_NPM_PUBLISH` set to `true`.
+3. Future `v*` tag releases (or `workflow_dispatch` runs) will publish `@open-bbq/protocols` with `npm publish --provenance --access public` via OIDC — no long-lived npm token needed.
+
 ## Quickstart
 
 ```bash

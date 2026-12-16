@@ -138,7 +138,8 @@ export const meaterDecoder: ProtocolDecoder = {
       proto === 'meater2' ||
       proto === 'meater_plus' ||
       proto === 'meater_2_plus' ||
-      proto === 'meater_pro'
+      proto === 'meater_pro' ||
+      proto === 'meater-2-plus'
     ) {
       return true;
     }
@@ -222,7 +223,7 @@ export const meaterDecoder: ProtocolDecoder = {
       const gen2 = isMeaterGen2(frame, 0) || sensors.length > 2;
       const reading: DecodedDeviceReading = {
         protocol: gen2 ? 'meater2' : 'meater',
-        brand: 'MEATER',
+        brand: frame.normalized.brand ?? 'MEATER',
         model: frame.model ?? frame.normalized.model ?? (gen2 ? 'MEATER 2 Plus' : 'MEATER+'),
         kind: frame.normalized.kind ?? 'probe',
         address: frame.address.toUpperCase(),

@@ -1,4 +1,14 @@
-import type { DecodedSensor, SensorRole } from './types.js';
+import {
+  VALID_SENSOR_ROLES,
+  type DecodedSensor,
+  type NormalizedDevicePayload,
+  type SensorRole,
+} from './types.js';
+
+export const MIN_TEMP_F = -50;
+export const MAX_INTERNAL_TEMP_F = 600;
+/** High-heat ambient sensors (e.g., MEATER 2 Plus ceramic handle) reach ~1000°F / 550°C. */
+export const MAX_AMBIENT_TEMP_F = 1050;
 
 const HEX_RE = /^[0-9a-fA-F]+$/;
 
@@ -10,7 +20,8 @@ export function normalizeHex(hex: string): string | null {
   return cleaned;
 }
 
-export function hexToBytes(hex: string): Uint8Array | null {
+export function hexToBytes(hex: string | undefined | null): Uint8Array | null {
+  if (typeof hex !== 'string') return null;
   const cleaned = normalizeHex(hex);
   if (!cleaned) return null;
   const out = new Uint8Array(cleaned.length / 2);
@@ -120,8 +131,38 @@ export function makeSensorFromF(role: SensorRole, tempF: number): DecodedSensor 
   };
 }
 
+export function isAmbientLikeRole(role: SensorRole): boolean {
+  return role === 'ambient' || role === 'grill' || role === 'surface';
+}
+
+export function isValidTempF(fahrenheit: number, highHeat = false): boolean {
+  if (!Number.isFinite(fahrenheit)) return false;
+  const max = highHeat ? MAX_AMBIENT_TEMP_F : MAX_INTERNAL_TEMP_F;
+  return fahrenheit >= MIN_TEMP_F && fahrenheit <= max;
+}
+
 export function clampBattery(value: number | null | undefined): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
   const rounded = Math.round(value);
   return rounded >= 0 && rounded <= 100 ? rounded : undefined;
+}
+
+export function decodeNormalizedSensors(
+  payload: NormalizedDevicePayload | undefined,
+): DecodedSensor[] {
+  if (!payload || !Array.isArray(payload.sensors)) return [];
+  const sensors: DecodedSensor[] = [];
+  for (const entry of payload.sensors) {
+    if (!entry || !VALID_SENSOR_ROLES.has(entry.slot)) continue;
+    let decoded: DecodedSensor | null = null;
+    if (typeof entry.tempC === 'number' && Number.isFinite(entry.tempC)) {
+      decoded = makeSensorFromC(entry.slot, entry.tempC);
+    } else if (typeof entry.tempF === 'number' && Number.isFinite(entry.tempF)) {
+      decoded = makeSensorFromF(entry.slot, entry.tempF);
+    }
+    if (decoded && isValidTempF(decoded.tempF, isAmbientLikeRole(entry.slot))) {
+      sensors.push(decoded);
+    }
+  }
+  return sensors;
 }

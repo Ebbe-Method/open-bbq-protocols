@@ -1,3 +1,4 @@
+import { clampBattery, decodeNormalizedSensors } from './bytes.js';
 import {
   chefIqDecoder,
   combustionDecoder,
@@ -7,6 +8,26 @@ import {
   thermoProTp938Decoder,
 } from './decoders/index.js';
 import type { DecodedDeviceReading, ProtocolDecoder, RawFrame } from './types.js';
+
+export const PROTOCOL_BRAND_LABELS: Readonly<Record<string, string>> = {
+  chefiq: 'Chef iQ',
+  meater: 'MEATER',
+  meater2: 'MEATER',
+  thermopro_tp938: 'ThermoPro',
+  govee_h5055: 'Govee',
+  inkbird_ibbq: 'Inkbird',
+  combustion: 'Combustion Inc.',
+};
+
+export function brandLabelForProtocol(
+  protocol: string | null | undefined,
+  brand?: string | null,
+): string | null {
+  if (brand && brand.trim().length > 0) return brand.trim();
+  if (!protocol) return null;
+  const key = protocol.trim().toLowerCase();
+  return PROTOCOL_BRAND_LABELS[key] ?? null;
+}
 
 export class ProtocolRegistry {
   private readonly decoders: ProtocolDecoder[] = [];
@@ -47,8 +68,30 @@ export class ProtocolRegistry {
 
   decode(frame: RawFrame): DecodedDeviceReading | null {
     const decoder = this.resolve(frame);
-    if (!decoder) return null;
-    return decoder.decode(frame);
+    if (decoder) {
+      return decoder.decode(frame);
+    }
+
+    if (frame.normalized) {
+      const sensors = decodeNormalizedSensors(frame.normalized);
+      if (sensors.length === 0) return null;
+      const protocol = frame.protocol?.trim().toLowerCase() || 'unknown';
+      const batteryPct = clampBattery(frame.battery ?? frame.normalized.batteryPct);
+      const reading: DecodedDeviceReading = {
+        protocol,
+        brand: frame.normalized.brand ?? brandLabelForProtocol(protocol) ?? 'Unknown',
+        kind: frame.normalized.kind ?? 'probe',
+        address: frame.address.toUpperCase(),
+        sensors,
+      };
+      const model = frame.model ?? frame.normalized.model;
+      if (model) reading.model = model;
+      if (batteryPct !== undefined) reading.batteryPct = batteryPct;
+      if (frame.normalized.docked !== undefined) reading.docked = frame.normalized.docked;
+      return reading;
+    }
+
+    return null;
   }
 }
 
@@ -60,6 +103,8 @@ export const defaultDecoders: readonly ProtocolDecoder[] = [
   inkbirdIbbqDecoder,
   combustionDecoder,
 ];
+
+export const PROTOCOL_DECODERS: readonly ProtocolDecoder[] = defaultDecoders;
 
 export const defaultRegistry = new ProtocolRegistry(defaultDecoders);
 

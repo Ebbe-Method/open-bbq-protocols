@@ -49,14 +49,7 @@ function inferModel(probeSlots: number, explicit?: string): string {
   return 'IBT-6XS';
 }
 
-/**
- * Decode Inkbird iBBQ (IBT-2X / IBT-4XS / IBT-6XS) probe temperatures (parity with Braai-AI PR #375):
- * - GATT notify (characteristic 0xFFF4) or compact payload: 2 bytes per probe
- *   (little-endian signed int16 in tenths of °C), up to 6 probes (2..12 bytes).
- * - Passive BLE manufacturer advertisement (`transport === 'ble_mfg'` with >= 12 bytes):
- *   8-byte header (2-byte preamble + 6-byte device MAC) followed by 2 bytes per probe.
- */
-export function decodeInkbirdIbbqBytes(
+function decodeInkbirdIbbqPayload(
   bytes: Uint8Array,
   transport?: RawFrame['transport'],
 ): { sensors: DecodedSensor[]; probeSlots: number } | null {
@@ -76,6 +69,22 @@ export function decodeInkbirdIbbqBytes(
   }
 
   return { sensors, probeSlots };
+}
+
+/**
+ * Decode Inkbird iBBQ (IBT-2X / IBT-4XS / IBT-6XS) probe temperatures (parity with Braai-AI PR #375):
+ * - GATT notify (characteristic 0xFFF4) or compact payload: 2 bytes per probe
+ *   (little-endian signed int16 in tenths of °C), up to 6 probes (2..12 bytes).
+ * - Passive BLE manufacturer advertisement (`transport === 'ble_mfg'` with >= 12 bytes):
+ *   8-byte header (2-byte preamble + 6-byte device MAC) followed by 2 bytes per probe.
+ */
+export function decodeInkbirdIbbqBytes(
+  bytes: Uint8Array,
+  transport?: RawFrame['transport'],
+): DecodedSensor[] | null {
+  const parsed = decodeInkbirdIbbqPayload(bytes, transport);
+  if (!parsed || parsed.sensors.length === 0) return null;
+  return parsed.sensors;
 }
 
 export const inkbirdIbbqDecoder: ProtocolDecoder = {
@@ -118,7 +127,7 @@ export const inkbirdIbbqDecoder: ProtocolDecoder = {
       const src = normalizeUuid(frame.sourceId);
       const effectiveTransport =
         src === INKBIRD_IBBQ_TEMP_CHAR_UUID || src === 'fff4' ? 'gatt_notify' : frame.transport;
-      const parsed = decodeInkbirdIbbqBytes(bytes, effectiveTransport);
+      const parsed = decodeInkbirdIbbqPayload(bytes, effectiveTransport);
       if (!parsed) return null;
       if (parsed.sensors.length === 0 && batteryPct === undefined) return null;
 
@@ -146,7 +155,7 @@ export const inkbirdIbbqDecoder: ProtocolDecoder = {
       if (sensors.length === 0) return null;
       const reading: DecodedDeviceReading = {
         protocol: 'inkbird_ibbq',
-        brand: 'Inkbird',
+        brand: frame.normalized.brand ?? 'Inkbird',
         model: frame.model ?? frame.normalized.model ?? 'IBT-4XS',
         kind: frame.normalized.kind ?? 'probe',
         address: frame.address.toUpperCase(),
