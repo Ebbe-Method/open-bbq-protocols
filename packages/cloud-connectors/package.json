@@ -1,0 +1,50 @@
+{
+  "name": "@open-bbq/cloud-connectors",
+  "version": "1.0.0",
+  "description": "Runtime-agnostic TypeScript connectors for official public BBQ cloud REST APIs (FireBoard v1, MEATER Cloud v1, Govee Developer API v1).",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./crypto": {
+      "types": "./dist/crypto.d.ts",
+      "import": "./dist/crypto.js"
+    },
+    "./cooldown": {
+      "types": "./dist/cooldown.d.ts",
+      "import": "./dist/cooldown.js"
+    },
+    "./fireboard": {
+      "types": "./dist/fireboard.d.ts",
+      "import": "./dist/fireboard.js"
+    },
+    "./meater-cloud": {
+      "types": "./dist/meater-cloud.d.ts",
+      "import": "./dist/meater-cloud.js"
+    },
+    "./govee": {
+      "types": "./dist/govee.d.ts",
+      "import": "./dist/govee.js"
+    },
+    "./interop": {
+      "types": "./dist/interop.d.ts",
+      "import": "./dist/interop.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "dependencies": {
+    "@open-bbq/protocols": "^1.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

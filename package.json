@@ -12,8 +12,8 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm -w @open-bbq/protocols run build && npm -w @open-bbq/test-harness run build && npm -w @open-bbq/capture-cli run build",
-    "typecheck": "npm -w @open-bbq/protocols run typecheck && npm -w @open-bbq/test-harness run typecheck && npm -w @open-bbq/capture-cli run typecheck",
+    "build": "npm -w @open-bbq/protocols run build && npm -w @open-bbq/cloud-connectors run build && npm -w @open-bbq/test-harness run build && npm -w @open-bbq/capture-cli run build",
+    "typecheck": "npm -w @open-bbq/protocols run typecheck && npm -w @open-bbq/cloud-connectors run typecheck && npm -w @open-bbq/test-harness run typecheck && npm -w @open-bbq/capture-cli run typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
     "validate:fixtures": "node packages/test-harness/dist/validate.js fixtures",
