@@ -42,6 +42,41 @@ jobs:
       - name: Verify SUPPORTED_DEVICES.md is up to date
         run: npm run check:matrix
 
+      - name: Verify @open-bbq/protocols release bundle & tarball
+        run: |
+          node scripts/build-protocols-release.mjs --skip-build --out-dir release-artifacts
+          (cd release-artifacts && sha256sum -c SHA256SUMS.txt)
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Verify Deno compatibility of single-file ESM bundle
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./packages/protocols/package.json').version")"
+          DENO_DIR="$(mktemp -d /tmp/protocols-deno-ci.XXXXXX)"
+          cp "release-artifacts/open-bbq-protocols-${VERSION}.mjs" "$DENO_DIR/"
+          cp "release-artifacts/open-bbq-protocols-${VERSION}.d.ts" "$DENO_DIR/"
+          cat > "$DENO_DIR/smoke.ts" <<EOF
+          // @ts-types="./open-bbq-protocols-${VERSION}.d.ts"
+          import { decodeDeviceFrame, brandLabelForProtocol, VALID_SENSOR_ROLES } from "./open-bbq-protocols-${VERSION}.mjs";
+          const reading = decodeDeviceFrame({
+            protocol: "chefiq",
+            address: "F2:FD:DD:B5:A1:B1",
+            companyId: "05cd",
+            rawHex: "0150ed00e200e200e300e400e400ed003916",
+            battery: 82,
+          });
+          if (!reading || reading.sensors.length !== 4 || brandLabelForProtocol("chefiq") !== "Chef iQ" || !VALID_SENSOR_ROLES.has("tip")) {
+            throw new Error("Deno smoke check failed");
+          }
+          EOF
+          deno check --no-config "$DENO_DIR/smoke.ts"
+          deno run --no-config "$DENO_DIR/smoke.ts"
+          rm -rf "$DENO_DIR"
+
   firmware-host-tests:
     name: Firmware Host C++ Tests (-Wall -Werror)
     runs-on: ubuntu-latest

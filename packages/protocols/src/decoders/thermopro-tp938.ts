@@ -9,6 +9,7 @@ import type { DecodedDeviceReading, DecodedSensor, ProtocolDecoder, RawFrame } f
 
 export const THERMOPRO_TP938_SERVICE_UUID = '1086fff0-3343-4817-8bb2-b32206336ce8';
 export const THERMOPRO_TP938_NOTIFY_CHAR_UUID = '1086fff2-3343-4817-8bb2-b32206336ce8';
+export const THERMOPRO_TP938_NOTIFY_UUID = THERMOPRO_TP938_NOTIFY_CHAR_UUID;
 
 /**
  * Decode ThermoPro TP938 / TP920W telemetry frame (command 0x30):
@@ -19,9 +20,10 @@ export const THERMOPRO_TP938_NOTIFY_CHAR_UUID = '1086fff2-3343-4817-8bb2-b322063
  * Preserves exact wire compatibility with Braai-AI braai-box.yaml.
  */
 export function decodeThermoProTp938Frame(
-  bytes: Uint8Array,
+  input: Uint8Array | string,
 ): { tempC: number; batteryPct?: number } | null {
-  if (bytes.length < 8 || bytes[0] !== 0x30) return null;
+  const bytes = typeof input === 'string' ? hexToBytes(input) : input;
+  if (!bytes || bytes.length < 8 || bytes[0] !== 0x30) return null;
   const end = 2 + bytes[1]!;
   if (bytes.length <= end || end < 7) return null;
 
@@ -46,7 +48,7 @@ export function decodeThermoProTp938Frame(
 
 export const thermoProTp938Decoder: ProtocolDecoder = {
   id: 'thermopro_tp938',
-  aliases: ['thermopro', 'tp938', 'tp920w'],
+  aliases: ['thermopro', 'tp938', 'tp920w', 'tempgauge'],
   brand: 'ThermoPro',
   models: ['TP938', 'TP920W'],
   serviceUuids: [THERMOPRO_TP938_SERVICE_UUID],
@@ -58,7 +60,8 @@ export const thermoProTp938Decoder: ProtocolDecoder = {
       proto === 'thermopro_tp938' ||
       proto === 'thermopro' ||
       proto === 'tp938' ||
-      proto === 'tp920w'
+      proto === 'tp920w' ||
+      proto === 'tempgauge'
     ) {
       return true;
     }
@@ -84,7 +87,7 @@ export const thermoProTp938Decoder: ProtocolDecoder = {
       const batteryPct = clampBattery(frame.battery ?? frame.normalized.batteryPct);
       const reading: DecodedDeviceReading = {
         protocol: 'thermopro_tp938',
-        brand: 'ThermoPro',
+        brand: frame.normalized.brand ?? 'ThermoPro',
         model: frame.model ?? frame.normalized.model ?? 'TP938',
         kind: frame.normalized.kind ?? 'gauge',
         address: frame.address.toUpperCase(),
@@ -114,3 +117,5 @@ export const thermoProTp938Decoder: ProtocolDecoder = {
     return reading;
   },
 };
+
+export const thermoproTp938Decoder = thermoProTp938Decoder;

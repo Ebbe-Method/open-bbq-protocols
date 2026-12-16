@@ -1,0 +1,282 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing git tag to build and release (e.g. v1.0.0)"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  release:
+    name: Build, Verify & Create GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.resolve_tag.outputs.tag }}
+      version: ${{ steps.resolve_tag.outputs.version }}
+    steps:
+      - name: Resolve and validate release tag
+        id: resolve_tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag '$TAG'. Expected semver tag like v1.0.0."
+            exit 1
+          fi
+
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag $TAG (version $VERSION)"
+
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.resolve_tag.outputs.tag }}
+          persist-credentials: false
+
+      - name: Verify tag matches packages/protocols/package.json
+        env:
+          RELEASE_VERSION: ${{ steps.resolve_tag.outputs.version }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("packages/protocols/package.json", "utf8"));
+            if (pkg.version !== process.env.RELEASE_VERSION) {
+              console.error(`Tag version (${process.env.RELEASE_VERSION}) does not match packages/protocols/package.json (${pkg.version}).`);
+              process.exit(1);
+            }
+            console.log(`Verified packages/protocols/package.json version === ${pkg.version}`);
+          '
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build & Typecheck
+        run: |
+          npm run build
+          npm run typecheck
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Validate Golden Capture Bundles & Matrix
+        run: |
+          npm run validate:fixtures
+          npm run check:matrix
+
+      - name: Build deterministic release artifacts
+        env:
+          RELEASE_VERSION: ${{ steps.resolve_tag.outputs.version }}
+        run: |
+          node scripts/build-protocols-release.mjs \
+            --skip-build \
+            --verify-version "$RELEASE_VERSION" \
+            --out-dir release-artifacts
+          (cd release-artifacts && sha256sum -c SHA256SUMS.txt)
+
+      - name: Smoke-test npm tarball in a fresh consumer project
+        env:
+          RELEASE_VERSION: ${{ steps.resolve_tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          SMOKE_DIR="$(mktemp -d /tmp/protocols-npm-smoke.XXXXXX)"
+          TGZ_PATH="$PWD/release-artifacts/open-bbq-protocols-${RELEASE_VERSION}.tgz"
+          cat > "$SMOKE_DIR/package.json" <<'EOF'
+          {
+            "name": "protocols-consumer-smoke",
+            "private": true,
+            "type": "module"
+          }
+          EOF
+          npm --prefix "$SMOKE_DIR" install --no-audit --no-fund "$TGZ_PATH"
+          cat > "$SMOKE_DIR/smoke.mjs" <<'EOF'
+          import assert from 'node:assert/strict';
+          import { decodeDeviceFrame, brandLabelForProtocol, VALID_SENSOR_ROLES } from '@open-bbq/protocols';
+          import { VALID_SENSOR_ROLES as TYPES_ROLES } from '@open-bbq/protocols/types';
+          import { chefIqDecoder } from '@open-bbq/protocols/decoders';
+          import { createDeclarativeDecoder } from '@open-bbq/protocols/declarative';
+
+          const reading = decodeDeviceFrame({
+            protocol: 'chefiq',
+            address: 'F2:FD:DD:B5:A1:B1',
+            transport: 'ble_mfg',
+            companyId: '05cd',
+            rawHex: '0150ed00e200e200e300e400e400ed003916',
+            battery: 82,
+          });
+          assert.equal(reading?.sensors.length, 4);
+          assert.equal(brandLabelForProtocol('chefiq'), 'Chef iQ');
+          assert.equal(VALID_SENSOR_ROLES.has('tip'), true);
+          assert.equal(TYPES_ROLES.size, 15);
+          assert.equal(chefIqDecoder.id, 'chefiq');
+          assert.equal(typeof createDeclarativeDecoder, 'function');
+          console.log('npm tarball smoke test passed');
+          EOF
+          node "$SMOKE_DIR/smoke.mjs"
+          rm -rf "$SMOKE_DIR"
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Verify pinned Deno ESM + declaration compatibility
+        env:
+          RELEASE_VERSION: ${{ steps.resolve_tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          DENO_DIR="$(mktemp -d /tmp/protocols-deno-smoke.XXXXXX)"
+          cp "release-artifacts/open-bbq-protocols-${RELEASE_VERSION}.mjs" "$DENO_DIR/"
+          cp "release-artifacts/open-bbq-protocols-${RELEASE_VERSION}.d.ts" "$DENO_DIR/"
+          cat > "$DENO_DIR/smoke.ts" <<EOF
+          // @ts-types="./open-bbq-protocols-${RELEASE_VERSION}.d.ts"
+          import {
+            brandLabelForProtocol,
+            decodeDeviceFrame,
+            VALID_SENSOR_ROLES,
+            type DecodedDeviceReading,
+          } from "./open-bbq-protocols-${RELEASE_VERSION}.mjs";
+
+          const reading: DecodedDeviceReading | null = decodeDeviceFrame({
+            protocol: "chefiq",
+            address: "F2:FD:DD:B5:A1:B1",
+            companyId: "05cd",
+            rawHex: "0150ed00e200e200e300e400e400ed003916",
+            battery: 82,
+          });
+          if (!reading || reading.sensors.length !== 4) {
+            throw new Error("Unexpected Deno decode result");
+          }
+          if (brandLabelForProtocol("chefiq") !== "Chef iQ" || !VALID_SENSOR_ROLES.has("tip")) {
+            throw new Error("Unexpected Deno parity exports");
+          }
+          console.log("Deno check + runtime smoke test passed:", reading.sensors.length, "sensors");
+          EOF
+          deno check --no-config "$DENO_DIR/smoke.ts"
+          deno run --no-config "$DENO_DIR/smoke.ts"
+          rm -rf "$DENO_DIR"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.resolve_tag.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.resolve_tag.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TGZ_URL="https://github.com/${REPO}/releases/download/${RELEASE_TAG}/open-bbq-protocols-${RELEASE_VERSION}.tgz"
+          MJS_URL="https://github.com/${REPO}/releases/download/${RELEASE_TAG}/open-bbq-protocols-${RELEASE_VERSION}.mjs"
+          DTS_URL="https://github.com/${REPO}/releases/download/${RELEASE_TAG}/open-bbq-protocols-${RELEASE_VERSION}.d.ts"
+
+          cat > release-notes.md <<EOF
+          ## \`@open-bbq/protocols\` ${RELEASE_TAG}
+
+          Runtime-agnostic TypeScript BLE protocol decoders for BBQ thermometers and smart grill controllers (Node, Deno / Supabase Edge Functions, Browser).
+
+          ### Install via npm (GitHub Release Tarball)
+
+          \`\`\`bash
+          npm install ${TGZ_URL}
+          \`\`\`
+
+          ### Import in Deno / Supabase Edge Functions (Pinned Single-File ESM)
+
+          \`\`\`ts
+          // @ts-types="${DTS_URL}"
+          export * from "${MJS_URL}";
+          \`\`\`
+
+          ### Verify Checksums
+
+          \`\`\`bash
+          sha256sum -c SHA256SUMS.txt
+          \`\`\`
+
+          ### Attached Assets
+          - \`open-bbq-protocols-${RELEASE_VERSION}.tgz\` — Self-contained npm package tarball (\`dist/\`, \`README.md\`, \`LICENSE\`)
+          - \`open-bbq-protocols-${RELEASE_VERSION}.mjs\` — Zero-dependency single-file ES2022 module bundle
+          - \`open-bbq-protocols-${RELEASE_VERSION}.d.ts\` — Matching single-file TypeScript declarations
+          - \`SHA256SUMS.txt\` — SHA-256 checksums for all release assets
+          EOF
+
+          PRERELEASE_FLAG=()
+          if [[ "$RELEASE_VERSION" == *-* ]]; then
+            PRERELEASE_FLAG=(--prerelease)
+          fi
+
+          if gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-artifacts/* --repo "$REPO" --clobber
+            gh release edit "$RELEASE_TAG" --repo "$REPO" --title "@open-bbq/protocols ${RELEASE_TAG}" --notes-file release-notes.md "${PRERELEASE_FLAG[@]}"
+          else
+            gh release create "$RELEASE_TAG" release-artifacts/* --repo "$REPO" --title "@open-bbq/protocols ${RELEASE_TAG}" --notes-file release-notes.md "${PRERELEASE_FLAG[@]}"
+          fi
+
+  publish-npm:
+    name: Publish @open-bbq/protocols to npm (OIDC)
+    needs: release
+    if: ${{ vars.ENABLE_NPM_PUBLISH == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          cache: npm
+
+      - name: Ensure latest npm for OIDC Trusted Publishing
+        run: |
+          npm install -g npm@latest
+          npm --version
+
+      - name: Install dependencies & build @open-bbq/protocols
+        run: |
+          npm ci
+          npm -w @open-bbq/protocols run build
+
+      - name: Publish to npm via OIDC Trusted Publishing
+        env:
+          RELEASE_VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          DIST_TAG="latest"
+          if [[ "$RELEASE_VERSION" == *-* ]]; then
+            DIST_TAG="next"
+          fi
+          npm publish --workspace=@open-bbq/protocols --provenance --access public --tag "$DIST_TAG"

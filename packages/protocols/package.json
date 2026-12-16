@@ -2,14 +2,39 @@
   "name": "@open-bbq/protocols",
   "version": "1.0.0",
   "description": "Runtime-agnostic TypeScript BLE protocol decoders for BBQ thermometers and smart grill controllers (Node, Deno, Browser).",
+  "keywords": [
+    "bbq",
+    "ble",
+    "bluetooth",
+    "thermometer",
+    "meat-probe",
+    "protocol",
+    "chefiq",
+    "meater",
+    "thermopro",
+    "govee",
+    "inkbird",
+    "combustion",
+    "deno",
+    "typescript"
+  ],
+  "author": "Ebbe Method",
   "license": "MIT",
   "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./types": {
+      "types": "./dist/types.d.ts",
+      "import": "./dist/types.js"
     },
     "./decoders": {
       "types": "./dist/decoders/index.d.ts",
@@ -21,10 +46,25 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Ebbe-Method/open-bbq-protocols.git",
+    "directory": "packages/protocols"
+  },
+  "homepage": "https://github.com/Ebbe-Method/open-bbq-protocols#readme",
+  "bugs": {
+    "url": "https://github.com/Ebbe-Method/open-bbq-protocols/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepublishOnly": "npm run build"
   }
 }

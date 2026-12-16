@@ -20,11 +20,30 @@ export type SensorRole =
   | 'probe5'
   | 'probe6';
 
+export const VALID_SENSOR_ROLES: ReadonlySet<SensorRole> = new Set<SensorRole>([
+  'tip',
+  'internal',
+  'ring1',
+  'ring2',
+  'ring3',
+  'ring4',
+  'surface',
+  'ambient',
+  'grill',
+  'probe1',
+  'probe2',
+  'probe3',
+  'probe4',
+  'probe5',
+  'probe6',
+]);
+
 export type DeviceKind = 'probe' | 'gauge' | 'controller';
 
 export type TransportKind =
   | 'ble_mfg'
   | 'ble_service_data'
+  | 'ble_adv'
   | 'gatt_notify'
   | 'gatt_read'
   | 'normalized';
@@ -46,6 +65,14 @@ export interface CommandSafetyGuardrail {
   minTargetC?: number;
   /** Whether a physical/local confirmation on the grill or box is required. */
   requiresLocalConfirm?: boolean;
+  /** Alias for physical confirmation requirement. */
+  requiresPhysicalConfirmation?: boolean;
+  /** Minimum setpoint in Fahrenheit permitted for this command. */
+  minSetpointF?: number;
+  /** Maximum setpoint in Fahrenheit permitted for this command. */
+  maxSetpointF?: number;
+  /** Cooldown interval in seconds between consecutive write invocations. */
+  cooldownSeconds?: number;
   /** Whether an active cook session must be present before accepting commands. */
   requiresActiveSession?: boolean;
   /** Minimum interval in seconds between consecutive write invocations. */
@@ -68,6 +95,7 @@ export interface CommandSpec {
   name: string;
   description: string;
   parameters?: Record<string, CommandParameterSpec>;
+  paramsSchema?: Record<string, CommandParameterSpec>;
   safety: CommandSafetyGuardrail;
 }
 
@@ -84,7 +112,8 @@ export interface NormalizedSensorInput {
 }
 
 export interface NormalizedDevicePayload {
-  kind: DeviceKind;
+  kind?: DeviceKind;
+  brand?: string;
   sensors: NormalizedSensorInput[];
   batteryPct?: number;
   docked?: boolean;
@@ -97,7 +126,7 @@ export interface RawFrame {
   /** Device Bluetooth MAC address or anonymized ID (e.g. AA:BB:CC:DD:EE:FF). */
   address: string;
   /** BLE transport mechanism that produced this frame. */
-  transport: TransportKind;
+  transport?: TransportKind;
   /** 16-bit Bluetooth SIG Company Identifier as lowercase 4-char hex (e.g. '05cd', '09c7'). */
   companyId?: string;
   /** GATT Service UUID (normalized lowercase). */
@@ -143,6 +172,7 @@ export interface ProtocolDecoder {
   readonly companyIds?: readonly string[];
   readonly serviceUuids?: readonly string[];
   readonly localNamePrefixes?: readonly string[];
+  readonly namePrefixes?: readonly string[];
   matches(frame: RawFrame): boolean;
   decode(frame: RawFrame): DecodedDeviceReading | null;
 }

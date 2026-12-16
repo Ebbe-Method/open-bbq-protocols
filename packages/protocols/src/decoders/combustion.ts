@@ -176,7 +176,7 @@ export const combustionDecoder: ProtocolDecoder = {
       const batteryPct = clampBattery(frame.battery ?? frame.normalized.batteryPct);
       const reading: DecodedDeviceReading = {
         protocol: 'combustion',
-        brand: 'Combustion Inc.',
+        brand: frame.normalized.brand ?? 'Combustion Inc.',
         model: frame.model ?? frame.normalized.model ?? 'Predictive Thermometer',
         kind: frame.normalized.kind ?? 'probe',
         address: frame.address.toUpperCase(),

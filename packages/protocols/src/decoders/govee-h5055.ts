@@ -165,7 +165,7 @@ export const goveeH5055Decoder: ProtocolDecoder = {
       const batteryPct = clampBattery(frame.battery ?? frame.normalized.batteryPct);
       const reading: DecodedDeviceReading = {
         protocol: 'govee_h5055',
-        brand: 'Govee',
+        brand: frame.normalized.brand ?? 'Govee',
         model: frame.model ?? frame.normalized.model ?? 'H5055',
         kind: frame.normalized.kind ?? 'probe',
         address: frame.address.toUpperCase(),

@@ -19,10 +19,12 @@
     "validate:fixtures": "node packages/test-harness/dist/validate.js fixtures",
     "generate:matrix": "node packages/test-harness/dist/generate-matrix.js fixtures SUPPORTED_DEVICES.md",
     "check:matrix": "node packages/test-harness/dist/generate-matrix.js fixtures SUPPORTED_DEVICES.md --check",
+    "release:pack:protocols": "node scripts/build-protocols-release.mjs",
     "test:firmware": "g++ -std=c++17 -Wall -Werror -I firmware/grill-box/test/stubs -I firmware/grill-box/common firmware/grill-box/test/grill_box_test.cpp -o /tmp/grill_box_test && /tmp/grill_box_test"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "esbuild": "^0.28.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3",
     "vitest": "^3.0.5"
