@@ -9,6 +9,7 @@ We welcome contributions across **three independent tracks** — whether you own
 Have a BBQ thermometer that isn't `Hardware Verified` yet? Capture a clean, return-safe **Golden Capture Bundle**:
 
 - **Fastest path (no GitHub account required):** Follow the simple ASD-STE100 guide in [`docs/contribute-dad-guide.md`](docs/contribute-dad-guide.md) or open [https://braai.ai/contribute](https://braai.ai/contribute) (supports Chrome/Edge Web Bluetooth, the standalone 1-command [`tools/bbq-scout/bbq_scout.py`](tools/bbq-scout/bbq_scout.py) Python helper, and the free `nRF Connect` phone app).
+- **Have your AI help:** paste the link to [`docs/contribute-agent-guide.md`](docs/contribute-agent-guide.md) into Claude, ChatGPT, Grok, or another assistant. That page tells the assistant how to coach you through the capture one step at a time, and how to fix the common problems.
 - **Direct GitHub PR path:** Open a PR with **only** `fixtures/<brand>/<model>/`:
 
 1. Follow the return-safe 6-stage guide in [`docs/testing-bench.md`](docs/testing-bench.md) (no smoke, no food, keep wireless probe tips below 195°F / 90°C).

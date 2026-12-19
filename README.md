@@ -22,6 +22,7 @@ Want to help add your BBQ thermometer? Share a clean kitchen capture in 5 minute
 
 - **Live Guided Page:** [https://braai.ai/contribute](https://braai.ai/contribute) (Chrome/Edge Web Bluetooth, 1-command `bbq_scout.py`, or free phone `nRF Connect` app)
 - **Simple Step-by-Step Guide (ASD-STE100):** [`docs/contribute-dad-guide.md`](docs/contribute-dad-guide.md)
+- **Have Your AI Help:** give [`docs/contribute-agent-guide.md`](docs/contribute-agent-guide.md) to Claude, ChatGPT, Grok, or any assistant, and it walks you through the test one step at a time.
 
 ## Supported Devices
 

@@ -163,3 +163,47 @@ describe('ASD-STE100 lint for docs/contribute-dad-guide.md', () => {
     expect(contributing).toContain('docs/contribute-dad-guide.md');
   });
 });
+
+describe('docs/contribute-agent-guide.md stays in step with the helper and the person guide', () => {
+  const agentGuide = readFileSync(join(REPO_ROOT, 'docs', 'contribute-agent-guide.md'), 'utf8');
+  const dadGuide = readFileSync(GUIDE_PATH, 'utf8');
+
+  function fencedBlocks(markdown: string, lang: string): string[] {
+    const blocks: string[] = [];
+    const re = new RegExp('```' + lang + '\\n([\\s\\S]*?)```', 'g');
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(markdown)) !== null) blocks.push(match[1]!.trim());
+    return blocks;
+  }
+
+  it('gives the same one-line commands as the person guide', () => {
+    expect(fencedBlocks(agentGuide, 'bash')).toEqual(fencedBlocks(dadGuide, 'bash'));
+    expect(fencedBlocks(agentGuide, 'powershell')).toEqual(fencedBlocks(dadGuide, 'powershell'));
+    expect(fencedBlocks(agentGuide, 'bash')).toHaveLength(1);
+    expect(fencedBlocks(agentGuide, 'powershell')).toHaveLength(1);
+  });
+
+  it('only names helper flags and prompts that bbq_scout.py really has', () => {
+    const scout = readFileSync(join(REPO_ROOT, 'tools', 'bbq-scout', 'bbq_scout.py'), 'utf8');
+    expect(scout).toContain('"--scan-seconds"');
+    for (const quoted of [
+      'Press Enter to start the Bluetooth scan',
+      'No Bluetooth devices appeared',
+      'Direct connection did not open. Use passive broadcast mode.',
+      'No data arrived in this step.',
+    ]) {
+      expect(agentGuide, `agent guide should quote: ${quoted}`).toContain(quoted);
+      expect(scout, `bbq_scout.py no longer prints: ${quoted}`).toContain(quoted);
+    }
+  });
+
+  it('states the three safety rules and is linked from README.md and CONTRIBUTING.md', () => {
+    expect(agentGuide).toContain('195 °F (90 °C)');
+    expect(agentGuide).toMatch(/wire plug or jack into water/);
+    expect(agentGuide).toMatch(/No food, oil, or smoke/);
+    expect(agentGuide).toContain('https://braai.ai/contribute');
+    for (const file of ['README.md', 'CONTRIBUTING.md']) {
+      expect(readFileSync(join(REPO_ROOT, file), 'utf8')).toContain('docs/contribute-agent-guide.md');
+    }
+  });
+});
