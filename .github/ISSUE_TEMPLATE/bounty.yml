@@ -1,0 +1,61 @@
+name: Bounty
+description: Offer a reward for adding a thermometer, fan controller, or smart grill to the protocol
+title: "Bounty: <Brand> <Model>"
+labels: ["bounty"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A bounty is a reward you promise to pay when a device works in the protocol.
+        Read the rules first: [`docs/bounties.md`](https://github.com/Ebbe-Method/open-bbq-protocols/blob/main/docs/bounties.md).
+        You pay the person who does the work directly. The maintainers and Braai do not hold or pay the money.
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      description: Brand and model, as printed on the box.
+      placeholder: e.g. ThermoMaven P2
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Device type
+      options:
+        - Thermometer probe
+        - Grill gauge
+        - Fan controller
+        - Smart grill or smoker
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: amount
+    attributes:
+      label: Bounty amount
+      description: The amount and currency you will pay.
+      placeholder: e.g. $50 USD
+    validations:
+      required: true
+  - type: dropdown
+    id: done
+    attributes:
+      label: What earns the bounty
+      options:
+        - Decoder merged (device shows "CI Verified" in SUPPORTED_DEVICES.md)
+        - Clean capture accepted (device shows "Captured — Needs Decoder")
+        - Verified on real hardware (device shows "Hardware Verified")
+    validations:
+      required: true
+  - type: input
+    id: payment
+    attributes:
+      label: How you will pay
+      placeholder: e.g. PayPal, Venmo, GitHub Sponsors
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything that helps, such as a link to the product page. Do not post serial numbers or account details.
