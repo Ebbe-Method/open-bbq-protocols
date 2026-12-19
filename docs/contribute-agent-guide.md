@@ -28,7 +28,7 @@ The live page is <https://braai.ai/contribute>.
 
 - The probe, charged and turned on.
 - A glass of ice with cold water, stirred.
-- A mug of hot water, 150 to 185 °F. Kettle water that sat for one minute works.
+- A mug of hot water, 150 to 185 °F. Fresh-boiled water is too hot, and a short wait does not cool it enough. Have them mix about two parts boiled water with one part cold tap water, then check it with a kitchen thermometer if they own one. Without a thermometer, hot tap water alone is the safe choice.
 - A clean towel.
 - A laptop (best) or a phone.
 - The brand and model number from the box or the sticker.
@@ -66,7 +66,7 @@ What the helper then asks, in order:
 1. **"Press Enter to start the Bluetooth scan."** On a Mac, a box can ask to let Terminal use Bluetooth. They click **Allow**. If they clicked Don't Allow, send them to System Settings, Privacy & Security, Bluetooth, and have them turn on Terminal, then run the command again.
 2. **A numbered list of nearby devices.** Help them find the probe: it often has the brand in its name or a `[Brand]` tag. If unsure, have them hold the probe against the computer and run the scan again; the right one has the RSSI number nearest to 0 (for example -40 beats -80). They type its number.
 3. **Brand, model, sensor count.** Brand and model come from the box. Sensor count is the number of temperature sensors in *one* probe: 1 for a simple probe, 2 for a tip plus an air sensor. For a base unit with wired probes, use the number of probe jacks.
-4. **Four kitchen steps** (see "The kitchen test" below). At each step they press Enter, the helper records for 8 seconds, then asks for the temperature.
+4. **Five kitchen steps** (see "The kitchen test" below). Steps 4 and 5 are optional; they type `skip` to pass one. At each step they press Enter, the helper records for 8 seconds, then asks for the temperature.
 5. **Optional notes.** Suggest they note anything odd, for example "app showed 33 in ice water".
 6. **"Send this scrubbed file? [y/N]"** They type `y`. They get a receipt code such as `SCOUT-123456`. Have them save it.
 
@@ -93,14 +93,15 @@ If the probe is not in the pop-up list, or the page records zero samples, switch
 
 ## The kitchen test
 
-The same four steps apply on every path.
+The helper (Path A) runs these five steps as five separate recordings. The web page (Path B) has four: its step 4, "Extra Check", covers steps 4 and 5 here, so have the person save a checkpoint for each one.
 
 | Step | What they do | Wait | Expected reading |
 |---|---|---|---|
 | 1. Room temperature | Probe on a dry counter | 30 seconds | About 65 to 80 °F |
 | 2. Ice water | Only the metal tip in stirred ice water | 45 seconds | 32 to 34 °F |
-| 3. Hot water | Only the metal tip in the hot mug | 45 seconds | 150 to 185 °F, never above 195 °F |
-| 4. Extra check (optional) | Dry the probe. Tip in cool water, back end in the air. Then put the probe in its charger, or unplug one wired probe. | 30 seconds | Tip and air sensor show different numbers |
+| 3. Hot water | Confirm the water is 150 to 185 °F first (see "What the person needs"). Then only the metal tip in the mug. | 45 seconds | 150 to 185 °F, never above 195 °F |
+| 4. Split sensor (optional, for probes with two or more sensors) | Only the tip in cool water, back end in warm dry air. **Record now**, before step 5. | 30 seconds | Tip and air sensor show different numbers |
+| 5. Charger or unplugged (optional) | Take the probe out of the water and dry it. Put it in its charger, or unplug one wired probe. Record again. | 30 seconds | The app shows no reading, or a docked state; they can leave the temperature blank |
 
 How to type temperatures in the helper:
 
@@ -110,7 +111,7 @@ How to type temperatures in the helper:
 
 If the ice-water reading is far from 32 °F, do not correct it. Have them type what the probe shows and mention it in the notes. An honest reading helps more than a tidy one.
 
-A dome or grill gauge that cannot go in water: skip steps 2 and 3. Record room temperature, then warm the stem with a hair dryer and record again. Say so in the notes.
+A dome or grill gauge that cannot go in water: skip steps 2 to 5. Record room temperature, then warm the stem with a hair dryer and record again. Say so in the notes.
 
 ## Troubleshooting
 
