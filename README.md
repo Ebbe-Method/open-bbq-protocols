@@ -24,6 +24,10 @@ Want to help add your BBQ thermometer? Share a clean kitchen capture in 5 minute
 - **Simple Step-by-Step Guide (ASD-STE100):** [`docs/contribute-dad-guide.md`](docs/contribute-dad-guide.md)
 - **Have Your AI Help:** give [`docs/contribute-agent-guide.md`](docs/contribute-agent-guide.md) to Claude, ChatGPT, Grok, or any assistant, and it walks you through the test one step at a time.
 
+## Bounties
+
+Want a device supported sooner? [Post a bounty](https://github.com/Ebbe-Method/open-bbq-protocols/issues/new?template=bounty.yml). Want to earn one? See the [open bounties](https://github.com/Ebbe-Method/open-bbq-protocols/issues?q=is%3Aissue+is%3Aopen+label%3Abounty) and the [bounty rules](docs/bounties.md).
+
 ## Supported Devices
 
 See the auto-generated compatibility matrix in [**SUPPORTED_DEVICES.md**](SUPPORTED_DEVICES.md).
