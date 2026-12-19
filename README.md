@@ -11,9 +11,17 @@ MIT licensed. Built for [Braai-AI](https://braai.ai), Home Assistant, and the br
 | [`packages/protocols`](packages/protocols) (`@open-bbq/protocols`) | Runtime-agnostic TypeScript BLE protocol decoders (runs in Deno Edge Functions, Node, and browsers), auto-dispatch registry, declarative JSON passive decoder engine, and reserved v2 controller command schema. |
 | [`packages/cloud-connectors`](packages/cloud-connectors) (`@open-bbq/cloud-connectors`) | Runtime-agnostic TypeScript connectors for official public BBQ cloud REST APIs (**FireBoard v1**, **MEATER Cloud v1**, **Govee Developer API v1**) with request-count cooldown budgeting, optional Web Crypto AES-256-GCM token encryption, and `@open-bbq/protocols` interop. |
 | [`packages/test-harness`](packages/test-harness) (`@open-bbq/test-harness`) | Schema `1.0` Golden Capture Bundle validator, pluggable bench checks (`±0.5°F` accuracy, split-sensor gradient, PII scrubbing, battery/sentinels, thermal coverage), and `SUPPORTED_DEVICES.md` matrix generator. |
-| [`packages/capture-cli`](packages/capture-cli) (`@open-bbq/capture-cli`) | Guided 6-stage return-safe capture CLI (`bbq-capture`) with ESP32 USB Capture Mode stream ingestion and built-in privacy scrubber. |
+| [`packages/capture-cli`](packages/capture-cli) (`@open-bbq/capture-cli`) | Guided 6-stage return-safe capture CLI (`bbq-capture`) with ESP32 USB Capture Mode stream ingestion, optional `--submit-url` upload, and built-in privacy scrubber. |
+| [`tools/bbq-scout`](tools/bbq-scout/bbq_scout.py) (`bbq_scout.py`) | Standalone, single-file Python 3 + `bleak` BLE scout helper (macOS, Windows, Linux — zero repo clone required) with ASD-STE100 prompts and identical SHA-256 privacy scrubbing. |
 | [`firmware/grill-box`](firmware/grill-box) | Modular ESPHome `2026.11.1` (ESP-IDF) firmware for classic **ESP32**, **ESP32-S3**, and **ESP32-C3** with Improv Serial, captive portal, self-pairing, automatic HTTP OTA (boot + daily + safe rollback + Update Now), USB Capture Mode, and additive v2 JSON ingest. |
 | [`fixtures`](fixtures) | Versioned (`schemaVersion: "1.0"`) Golden Capture Bundles replayed in CI on every commit. |
+
+## Have a BBQ Probe? Share a Clean Capture (No GitHub Account Needed)
+
+Want to help add your BBQ thermometer? Share a clean kitchen capture in 5 minutes — no coding or GitHub account required:
+
+- **Live Guided Page:** [https://braai.ai/contribute](https://braai.ai/contribute) (Chrome/Edge Web Bluetooth, 1-command `bbq_scout.py`, or free phone `nRF Connect` app)
+- **Simple Step-by-Step Guide (ASD-STE100):** [`docs/contribute-dad-guide.md`](docs/contribute-dad-guide.md)
 
 ## Supported Devices
 
@@ -105,6 +113,7 @@ For Wi-Fi/cloud-connected thermometers that publish official public REST APIs, [
 
 ## Documentation
 
+- [Simple Probe Contribution Guide — ASD-STE100 (`docs/contribute-dad-guide.md`)](docs/contribute-dad-guide.md)
 - [Protocol Schema & Wire Contract (`docs/protocol-schema.md`)](docs/protocol-schema.md)
 - [Return-Safe Testing Bench Playbook (`docs/testing-bench.md`)](docs/testing-bench.md)
 - [ESP32 Grill Box Firmware Guide (`docs/esp32-grill-box.md`)](docs/esp32-grill-box.md)

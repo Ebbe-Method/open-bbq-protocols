@@ -1,0 +1,690 @@
+"""Unit tests for bbq_scout.py (no physical BLE hardware or bleak package required).
+
+Verifies:
+  1. Byte-for-byte SHA-256 privacy scrubber parity with @open-bbq/protocols (TypeScript).
+  2. Valid Golden Capture Bundle / probe-contribute JSON generation.
+  3. Profile matching, temperature parsing, and ASD-STE100 terminal copy rules.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+SCOUT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCOUT_DIR.parents[1]
+if str(SCOUT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCOUT_DIR))
+
+import bbq_scout  # noqa: E402
+
+
+class TestBbqScoutScrubber(unittest.TestCase):
+    def test_mac_and_serial_hashing_format_and_determinism(self) -> None:
+        raw_mac = "00:1A:2B:3C:4D:5E"
+        hashed_upper = bbq_scout.hash_mac_address(raw_mac, "test-salt")
+        hashed_lower = bbq_scout.hash_mac_address(raw_mac.lower(), "test-salt")
+        self.assertEqual(hashed_upper, hashed_lower)
+        self.assertNotEqual(hashed_upper, raw_mac)
+        self.assertTrue(bbq_scout.is_scrubbed_mac(hashed_upper))
+
+        first_octet = int(hashed_upper[:2], 16)
+        self.assertEqual(first_octet & 0x03, 0x02)
+
+        # Handles macOS CoreBluetooth UUID addresses cleanly
+        macos_uuid = "12345678-1234-1234-1234-1234567890AB"
+        hashed_uuid = bbq_scout.hash_mac_address(macos_uuid, "test-salt")
+        self.assertTrue(bbq_scout.is_scrubbed_mac(hashed_uuid))
+
+        serial = bbq_scout.hash_serial("SN-123456", "test-salt")
+        self.assertRegex(serial, r"^anon-[0-9a-f]{12}$")
+
+    def test_combustion_serial_scrub_with_and_without_company_prefix(self) -> None:
+        no_prefix = "01deadbeef480369480da92135b806d7301b0000"
+        with_prefix = "c70901deadbeef480369480da92135b806d7301b0000"
+
+        scrubbed_no = bbq_scout.scrub_combustion_serial(no_prefix, "test-salt")
+        scrubbed_yes = bbq_scout.scrub_combustion_serial(with_prefix, "test-salt")
+
+        self.assertNotIn("deadbeef", scrubbed_no)
+        self.assertTrue(scrubbed_no.startswith("01"))
+        self.assertEqual(scrubbed_no[10:], "480369480da92135b806d7301b0000")
+
+        self.assertTrue(scrubbed_yes.startswith("c70901"))
+        self.assertEqual(scrubbed_yes[6:14], scrubbed_no[2:10])
+        self.assertEqual(scrubbed_yes[14:], "480369480da92135b806d7301b0000")
+
+        # Non-0x01 product type and short frames remain lowercase untouched
+        self.assertEqual(
+            bbq_scout.scrub_combustion_serial("02DEADBEEF480369480DA92135B806D7301B0000"),
+            "02deadbeef480369480da92135b806d7301b0000",
+        )
+        self.assertEqual(bbq_scout.scrub_combustion_serial("01DEADBEEF"), "01deadbeef")
+
+    def test_scrub_text_and_sample_and_gatt_tree(self) -> None:
+        dirty = (
+            'Captured by dad@example.com on 192.168.1.50 ssid=HomeNet '
+            'wifi_password="secret123" api_key=abc999 Bearer tok_12345 MAC 00:1A:2B:3C:4D:5E'
+        )
+        clean = bbq_scout.scrub_text(dirty, "test-salt")
+        for secret in (
+            "dad@example.com",
+            "192.168.1.50",
+            "HomeNet",
+            "secret123",
+            "abc999",
+            "tok_12345",
+            "00:1A:2B:3C:4D:5E",
+        ):
+            self.assertNotIn(secret, clean)
+
+        sample = {
+            "timestamp": "2026-12-19T12:00:00Z",
+            "stage": "baseline",
+            "description": "Room temp by dad@example.com on 00:1A:2B:3C:4D:5E",
+            "frame": {
+                "protocol": "chefiq",
+                "address": "00:1A:2B:3C:4D:5E",
+                "transport": "ble_mfg",
+                "companyId": "05cd",
+                "localName": "CQ60 00:1A:2B:3C:4D:5E",
+                "rawHex": "0150ed00e200e200e300e400e400ed003916",
+                "statusHex": "0350001a2b3c4d5e520100",
+            },
+            "expected": {"batteryPct": 82},
+        }
+        scrubbed = bbq_scout.scrub_sample(sample, "test-salt")
+        self.assertTrue(bbq_scout.is_scrubbed_mac(scrubbed["frame"]["address"]))
+        self.assertNotIn("001a2b3c4d5e", scrubbed["frame"]["statusHex"])
+        self.assertIn(
+            scrubbed["frame"]["address"].replace(":", "").lower(),
+            scrubbed["frame"]["statusHex"],
+        )
+        self.assertNotIn("dad@example.com", scrubbed["description"])
+        self.assertNotIn("00:1A:2B:3C:4D:5E", scrubbed["frame"]["localName"])
+
+    def test_scrubs_chefiq_and_inkbird_embedded_macs_with_macos_uuid_address(self) -> None:
+        macos_uuid = "12345678-1234-1234-1234-1234567890AB"
+        expected_compact = (
+            bbq_scout.hash_mac_address("00:1A:2B:3C:4D:5E", "test-salt").replace(":", "").lower()
+        )
+
+        # Standalone Chef iQ 0x03 status record
+        standalone = bbq_scout.scrub_sample(
+            {
+                "timestamp": "2026-12-19T12:00:00Z",
+                "stage": "baseline",
+                "frame": {
+                    "protocol": "chefiq",
+                    "address": macos_uuid,
+                    "transport": "ble_mfg",
+                    "companyId": "05cd",
+                    "rawHex": "0350001a2b3c4d5e520100",
+                },
+                "expected": {"batteryPct": 82},
+            },
+            "test-salt",
+        )
+        self.assertNotIn("001a2b3c4d5e", standalone["frame"]["rawHex"])
+        self.assertEqual(standalone["frame"]["rawHex"], f"0350{expected_compact}520100")
+
+        # Companion Chef iQ statusHex attached to 0x01 temperature frame
+        companion = bbq_scout.scrub_sample(
+            {
+                "timestamp": "2026-12-19T12:00:00Z",
+                "stage": "baseline",
+                "frame": {
+                    "protocol": "chefiq",
+                    "address": macos_uuid,
+                    "transport": "ble_mfg",
+                    "companyId": "05cd",
+                    "rawHex": "0150ed00e200e200e300e400e400ed003916",
+                    "statusHex": "0350001a2b3c4d5e520100",
+                },
+                "expected": {"batteryPct": 82},
+            },
+            "test-salt",
+        )
+        self.assertNotIn("001a2b3c4d5e", companion["frame"]["statusHex"])
+        self.assertEqual(companion["frame"]["statusHex"], f"0350{expected_compact}520100")
+
+        # Inkbird passive ble_mfg 8-byte preamble+MAC header
+        inkbird = bbq_scout.scrub_sample(
+            {
+                "timestamp": "2026-12-19T12:00:00Z",
+                "stage": "baseline",
+                "frame": {
+                    "protocol": "inkbird_ibbq",
+                    "address": macos_uuid,
+                    "transport": "ble_mfg",
+                    "localName": "iBBQ",
+                    "rawHex": "0000001a2b3c4d5e6c02bf04f6fff6ff",
+                },
+                "expected": {},
+            },
+            "test-salt",
+        )
+        self.assertNotIn("001a2b3c4d5e", inkbird["frame"]["rawHex"])
+        self.assertEqual(inkbird["frame"]["rawHex"], f"0000{expected_compact}6c02bf04f6fff6ff")
+
+    def test_byte_for_byte_parity_with_typescript_scrubber(self) -> None:
+        """Cross-check Python scrubber outputs directly against compiled @open-bbq/protocols."""
+        dist_index = REPO_ROOT / "packages" / "protocols" / "dist" / "index.js"
+        if not dist_index.exists():
+            self.skipTest("packages/protocols/dist/index.js not built yet")
+
+        node_script = f"""
+import {{
+  hashMacAddressAsync,
+  hashSerialAsync,
+  scrubCombustionSerialAsync,
+  scrubTextAsync,
+  scrubSampleAsync,
+  scrubGattTreeAsync,
+  scrubMetadataAsync,
+}} from {json.dumps(dist_index.as_uri())};
+
+const salt = 'open-bbq-protocols-v1';
+const sample = {{
+  timestamp: '2026-12-19T12:00:00Z',
+  stage: 'baseline',
+  description: 'Room temp dad@example.com 00:1A:2B:3C:4D:5E',
+  frame: {{
+    protocol: 'combustion',
+    address: '00:1A:2B:3C:4D:5E',
+    transport: 'ble_mfg',
+    companyId: '09c7',
+    localName: 'Combustion 00:1A:2B:3C:4D:5E',
+    rawHex: 'c70901deadbeef480369480da92135b806d7301b0000',
+    statusHex: '0350001a2b3c4d5e520100',
+  }},
+  expected: {{ sensors: {{ tip: 72.5 }} }},
+}};
+const gattTree = {{
+  schemaVersion: '1.0',
+  services: [{{
+    uuid: '0000180a-0000-1000-8000-00805f9b34fb',
+    description: 'DIS 00:1A:2B:3C:4D:5E',
+    characteristics: [{{
+      uuid: '00002a25-0000-1000-8000-00805f9b34fb',
+      properties: ['read'],
+      description: 'Serial owner@example.com',
+      sampleValueHex: '534e2d39383736',
+    }}],
+  }}],
+}};
+const metadata = {{ notes: 'Host 10.0.0.5 ssid=MyWifi wifi_password=secret Bearer abc123' }};
+const chefiqMacos = {{
+  timestamp: '2026-12-19T12:00:00Z',
+  stage: 'baseline',
+  frame: {{
+    protocol: 'chefiq',
+    address: '12345678-1234-1234-1234-1234567890AB',
+    transport: 'ble_mfg',
+    companyId: '05cd',
+    rawHex: '0350001a2b3c4d5e520100',
+  }},
+  expected: {{ batteryPct: 82 }},
+}};
+
+const out = {{
+  mac: await hashMacAddressAsync('00:1A:2B:3C:4D:5E', {{ salt }}),
+  serial: await hashSerialAsync('SN-987654321', {{ salt }}),
+  combNoPrefix: await scrubCombustionSerialAsync('01deadbeef480369480da92135b806d7301b0000', {{ salt }}),
+  combWithPrefix: await scrubCombustionSerialAsync('c70901deadbeef480369480da92135b806d7301b0000', {{ salt }}),
+  text: await scrubTextAsync('dad@example.com 192.168.0.5 ssid=Net psk="pw" Bearer xyz MAC 00:1A:2B:3C:4D:5E', {{ salt }}),
+  sample: await scrubSampleAsync(sample, {{ salt }}),
+  chefiqMacos: await scrubSampleAsync(chefiqMacos, {{ salt }}),
+  gattTree: await scrubGattTreeAsync(gattTree, {{ salt }}),
+  metadata: await scrubMetadataAsync(metadata, {{ salt }}),
+}};
+console.log(JSON.stringify(out));
+"""
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", node_script],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        ts_out = json.loads(proc.stdout)
+
+        salt = "open-bbq-protocols-v1"
+        self.assertEqual(bbq_scout.hash_mac_address("00:1A:2B:3C:4D:5E", salt), ts_out["mac"])
+        self.assertEqual(bbq_scout.hash_serial("SN-987654321", salt), ts_out["serial"])
+        self.assertEqual(
+            bbq_scout.scrub_combustion_serial("01deadbeef480369480da92135b806d7301b0000", salt),
+            ts_out["combNoPrefix"],
+        )
+        self.assertEqual(
+            bbq_scout.scrub_combustion_serial("c70901deadbeef480369480da92135b806d7301b0000", salt),
+            ts_out["combWithPrefix"],
+        )
+        self.assertEqual(
+            bbq_scout.scrub_text(
+                'dad@example.com 192.168.0.5 ssid=Net psk="pw" Bearer xyz MAC 00:1A:2B:3C:4D:5E',
+                salt,
+            ),
+            ts_out["text"],
+        )
+
+        py_sample = bbq_scout.scrub_sample(
+            {
+                "timestamp": "2026-12-19T12:00:00Z",
+                "stage": "baseline",
+                "description": "Room temp dad@example.com 00:1A:2B:3C:4D:5E",
+                "frame": {
+                    "protocol": "combustion",
+                    "address": "00:1A:2B:3C:4D:5E",
+                    "transport": "ble_mfg",
+                    "companyId": "09c7",
+                    "localName": "Combustion 00:1A:2B:3C:4D:5E",
+                    "rawHex": "c70901deadbeef480369480da92135b806d7301b0000",
+                    "statusHex": "0350001a2b3c4d5e520100",
+                },
+                "expected": {"sensors": {"tip": 72.5}},
+            },
+            salt,
+        )
+        self.assertEqual(py_sample, ts_out["sample"])
+
+        py_tree = bbq_scout.scrub_gatt_tree(
+            {
+                "schemaVersion": "1.0",
+                "services": [
+                    {
+                        "uuid": "0000180a-0000-1000-8000-00805f9b34fb",
+                        "description": "DIS 00:1A:2B:3C:4D:5E",
+                        "characteristics": [
+                            {
+                                "uuid": "00002a25-0000-1000-8000-00805f9b34fb",
+                                "properties": ["read"],
+                                "description": "Serial owner@example.com",
+                                "sampleValueHex": "534e2d39383736",
+                            }
+                        ],
+                    }
+                ],
+            },
+            salt,
+        )
+        self.assertEqual(py_tree, ts_out["gattTree"])
+
+        py_meta = bbq_scout.scrub_metadata(
+            {"notes": "Host 10.0.0.5 ssid=MyWifi wifi_password=secret Bearer abc123"},
+            salt,
+        )
+        self.assertEqual(py_meta, ts_out["metadata"])
+
+        py_chefiq_macos = bbq_scout.scrub_sample(
+            {
+                "timestamp": "2026-12-19T12:00:00Z",
+                "stage": "baseline",
+                "frame": {
+                    "protocol": "chefiq",
+                    "address": "12345678-1234-1234-1234-1234567890AB",
+                    "transport": "ble_mfg",
+                    "companyId": "05cd",
+                    "rawHex": "0350001a2b3c4d5e520100",
+                },
+                "expected": {"batteryPct": 82},
+            },
+            salt,
+        )
+        self.assertEqual(py_chefiq_macos, ts_out["chefiqMacos"])
+
+
+class TestBbqScoutBundleAndHelpers(unittest.TestCase):
+    def test_build_capture_bundle_produces_valid_scrubbed_payload(self) -> None:
+        bundle = bbq_scout.build_capture_bundle(
+            brand="MEATER",
+            model="MEATER+",
+            protocol_class="B",
+            sensor_count=2,
+            single_slot_gatt=True,
+            protocol="meater",
+            fw_rev="v1.0.5",
+            notes="Tested by dad@example.com on 00:1A:2B:3C:4D:5E",
+            gatt_tree={
+                "schemaVersion": "1.0",
+                "services": [
+                    {
+                        "uuid": "a75cc7fc-c956-488f-ac2a-2dbc08b63a04",
+                        "characteristics": [
+                            {
+                                "uuid": "7edda774-045e-4bbf-909b-45d1991a2876",
+                                "properties": ["notify", "read"],
+                            }
+                        ],
+                    },
+                    {
+                        "uuid": bbq_scout.BLE_DIS_SERVICE_UUID,
+                        "characteristics": [
+                            {
+                                "uuid": bbq_scout.BLE_DIS_SERIAL_CHAR_UUID,
+                                "properties": ["read"],
+                                "sampleValueHex": "534e31323334",
+                            }
+                        ],
+                    },
+                ],
+            },
+            samples=[
+                {
+                    "timestamp": "2026-12-19T12:00:00Z",
+                    "stage": "baseline",
+                    "description": "Room Temperature Test",
+                    "frame": {
+                        "protocol": "meater",
+                        "address": "00:1A:2B:3C:4D:5E",
+                        "transport": "gatt_notify",
+                        "serviceUuid": "a75cc7fc-c956-488f-ac2a-2dbc08b63a04",
+                        "sourceId": "7edda774-045e-4bbf-909b-45d1991a2876",
+                        "rawHex": "5801320030000000",
+                    },
+                    "expected": {"sensors": {"tip": 71.6, "ambient": 73.0}},
+                }
+            ],
+        )
+
+        self.assertEqual(bundle["schemaVersion"], "1.0")
+        self.assertEqual(bundle["brand"], "MEATER")
+        self.assertEqual(bundle["model"], "MEATER+")
+        self.assertEqual(bundle["protocolClass"], "B")
+        self.assertEqual(bundle["captureMethod"], "bbq-scout")
+        self.assertEqual(bundle["honeypot"], "")
+
+        serialized = json.dumps(bundle)
+        self.assertNotIn("dad@example.com", serialized)
+        self.assertNotIn("00:1A:2B:3C:4D:5E", serialized)
+        self.assertNotIn("534e31323334", serialized)
+        self.assertTrue(bbq_scout.is_scrubbed_mac(bundle["samples"][0]["frame"]["address"]))
+
+    def test_profile_matching_and_temp_parsing(self) -> None:
+        self.assertEqual(bbq_scout.match_known_profile(company_ids=["05cd"])["id"], "chefiq")
+        self.assertEqual(
+            bbq_scout.match_known_profile(
+                service_uuids=["a75cc7fc-c956-488f-ac2a-2dbc08b63a04"]
+            )["id"],
+            "meater",
+        )
+        self.assertEqual(bbq_scout.match_known_profile(local_name="TP938-001")["id"], "thermopro_tp938")
+        self.assertEqual(bbq_scout.match_known_profile(company_ids=["09c7"])["id"], "combustion")
+
+        sensors, unit = bbq_scout.parse_reference_temperatures("72.5")
+        self.assertEqual(sensors, {"tip": 72.5})
+        self.assertEqual(unit, "F")
+
+        # Profile-aware default sensor role mapping
+        govee_profile = bbq_scout.match_known_profile(company_ids=["ec88"])
+        inkbird_profile = bbq_scout.match_known_profile(local_name="iBBQ")
+        thermopro_profile = bbq_scout.match_known_profile(local_name="TP938-1")
+        meater_profile = bbq_scout.match_known_profile(local_name="MEATER")
+
+        self.assertEqual(
+            bbq_scout.parse_reference_temperatures(
+                "72.5", default_role=bbq_scout.default_sensor_role_for_profile(govee_profile)
+            ),
+            ({"probe1": 72.5}, "F"),
+        )
+        self.assertEqual(
+            bbq_scout.parse_reference_temperatures(
+                "72.5", default_role=bbq_scout.default_sensor_role_for_profile(inkbird_profile)
+            ),
+            ({"probe1": 72.5}, "F"),
+        )
+        self.assertEqual(
+            bbq_scout.parse_reference_temperatures(
+                "225.0", default_role=bbq_scout.default_sensor_role_for_profile(thermopro_profile)
+            ),
+            ({"grill": 225.0}, "F"),
+        )
+        self.assertEqual(
+            bbq_scout.parse_reference_temperatures(
+                "71.6", default_role=bbq_scout.default_sensor_role_for_profile(meater_profile)
+            ),
+            ({"tip": 71.6}, "F"),
+        )
+
+        sensors_c, unit_c = bbq_scout.parse_reference_temperatures("tip=22.4, ambient=23.1 C")
+        self.assertEqual(sensors_c, {"tip": 22.4, "ambient": 23.1})
+        self.assertEqual(unit_c, "C")
+
+    def test_build_stage_samples_merges_companion_status_and_scopes_expectations(self) -> None:
+        # 1. MEATER temp + MEATER battery char -> merged into one sample with statusHex + sensors + batteryPct
+        meater_samples = bbq_scout.build_stage_samples(
+            [
+                {
+                    "protocol": "meater",
+                    "address": "00:1A:2B:3C:4D:5E",
+                    "transport": "gatt_notify",
+                    "serviceUuid": "a75cc7fc-c956-488f-ac2a-2dbc08b63a04",
+                    "sourceId": "7edda774-045e-4bbf-909b-45d1991a2876",
+                    "rawHex": "5801320030000000",
+                },
+                {
+                    "protocol": "meater",
+                    "address": "00:1A:2B:3C:4D:5E",
+                    "transport": "gatt_read",
+                    "serviceUuid": "a75cc7fc-c956-488f-ac2a-2dbc08b63a04",
+                    "sourceId": bbq_scout.MEATER_BATTERY_CHAR_UUID,
+                    "rawHex": "0900",
+                },
+            ],
+            stage="baseline",
+            description="Room Temperature Test",
+            sensors_map={"tip": 71.6, "ambient": 73.0},
+            battery_pct=90,
+            timestamp="2026-12-19T12:00:00Z",
+        )
+        self.assertEqual(len(meater_samples), 1)
+        self.assertEqual(meater_samples[0]["frame"]["statusHex"], "0900")
+        self.assertEqual(
+            meater_samples[0]["expected"],
+            {"sensors": {"tip": 71.6, "ambient": 73.0}, "batteryPct": 90},
+        )
+
+        # 2. Separate temp char + standard BLE 0x2A19 battery char -> scoped expectations
+        split_samples = bbq_scout.build_stage_samples(
+            [
+                {
+                    "protocol": "inkbird_ibbq",
+                    "address": "00:1A:2B:3C:4D:5E",
+                    "transport": "gatt_notify",
+                    "serviceUuid": "0000fff0-0000-1000-8000-00805f9b34fb",
+                    "sourceId": "0000fff4-0000-1000-8000-00805f9b34fb",
+                    "rawHex": "e200f6ff",
+                },
+                {
+                    "protocol": "inkbird_ibbq",
+                    "address": "00:1A:2B:3C:4D:5E",
+                    "transport": "gatt_read",
+                    "serviceUuid": bbq_scout.BLE_BATTERY_SERVICE_UUID,
+                    "sourceId": bbq_scout.BLE_BATTERY_LEVEL_CHAR_UUID,
+                    "rawHex": "5a",
+                },
+            ],
+            stage="baseline",
+            description="Room Temperature Test",
+            sensors_map={"probe1": 72.7},
+            battery_pct=90,
+            timestamp="2026-12-19T12:00:00Z",
+        )
+        self.assertEqual(len(split_samples), 2)
+        self.assertEqual(split_samples[0]["expected"], {"sensors": {"probe1": 72.7}})
+        self.assertEqual(split_samples[1]["expected"], {"batteryPct": 90})
+
+        # 3. Chef iQ 0x01 temp + 0x03 status -> merged statusHex
+        chefiq_samples = bbq_scout.build_stage_samples(
+            [
+                {
+                    "protocol": "chefiq",
+                    "address": "00:1A:2B:3C:4D:5E",
+                    "transport": "ble_mfg",
+                    "companyId": "05cd",
+                    "rawHex": "0150ed00e200e200e300e400e400ed003916",
+                },
+                {
+                    "protocol": "chefiq",
+                    "address": "00:1A:2B:3C:4D:5E",
+                    "transport": "ble_mfg",
+                    "companyId": "05cd",
+                    "rawHex": "0350001a2b3c4d5e520100",
+                },
+            ],
+            stage="baseline",
+            description="Room Temperature Test",
+            sensors_map={"tip": 72.7},
+            battery_pct=82,
+            timestamp="2026-12-19T12:00:00Z",
+        )
+        self.assertEqual(len(chefiq_samples), 1)
+        self.assertEqual(chefiq_samples[0]["frame"]["statusHex"], "0350001a2b3c4d5e520100")
+        self.assertEqual(
+            chefiq_samples[0]["expected"],
+            {"sensors": {"tip": 72.7}, "batteryPct": 82},
+        )
+
+    def test_capture_stage_frames_reads_unnotified_readable_characteristics(self) -> None:
+        temp_uuid = "7edda774-045e-4bbf-909b-45d1991a2876"
+        batt_uuid = bbq_scout.MEATER_BATTERY_CHAR_UUID
+        svc_uuid = "a75cc7fc-c956-488f-ac2a-2dbc08b63a04"
+
+        class FakeGattClient:
+            is_connected = True
+
+            def __init__(self) -> None:
+                self.read_calls: list[str] = []
+
+            async def start_notify(self, uuid: str, cb: object) -> None:
+                if uuid == batt_uuid:
+                    cb(uuid, bytearray.fromhex("0900"))  # type: ignore[operator]
+
+            async def stop_notify(self, _uuid: str) -> None:
+                return None
+
+            async def read_gatt_char(self, uuid: str) -> bytearray:
+                self.read_calls.append(uuid)
+                if uuid == temp_uuid:
+                    return bytearray.fromhex("5801320030000000")
+                return bytearray.fromhex("0900")
+
+        client = FakeGattClient()
+        gatt_tree = {
+            "schemaVersion": "1.0",
+            "services": [
+                {
+                    "uuid": svc_uuid,
+                    "characteristics": [
+                        {"uuid": temp_uuid, "properties": ["notify", "read"]},
+                        {"uuid": batt_uuid, "properties": ["notify", "read"]},
+                    ],
+                }
+            ],
+        }
+        selected = {"address": "00:1A:2B:3C:4D:5E", "name": "MEATER"}
+
+        frames = asyncio.run(
+            bbq_scout.capture_stage_frames(
+                selected=selected,
+                client=client,
+                gatt_tree=gatt_tree,
+                protocol_id="meater",
+                protocol_class="B",
+                duration_seconds=0.01,
+            )
+        )
+        source_ids = {f["sourceId"] for f in frames}
+        self.assertIn(batt_uuid, source_ids)
+        self.assertIn(temp_uuid, source_ids)
+        # Only unnotified temp characteristic is read; notified battery characteristic is not re-read
+        self.assertEqual(client.read_calls, [temp_uuid])
+
+    def test_capture_stage_frames_preserves_ads_for_class_a_even_if_gatt_connected(self) -> None:
+        class FakeConnectedClient:
+            is_connected = True
+
+            async def start_notify(self, _uuid: str, _cb: object) -> None:
+                raise AssertionError("Class A capture must not use GATT-only notify path")
+
+            async def read_gatt_char(self, _uuid: str) -> bytearray:
+                raise AssertionError("Class A capture must not use GATT-only read path")
+
+        class FakeScanner:
+            def __init__(self, detection_callback: object) -> None:
+                self._cb = detection_callback
+
+            async def start(self) -> None:
+                device = SimpleNamespace(address="00:1A:2B:3C:4D:5E")
+                adv = SimpleNamespace(
+                    manufacturer_data={0x05CD: bytes.fromhex("0150ed00e200e200e300e400e400ed003916")},
+                    service_data={},
+                    rssi=-62,
+                    local_name="CQ60",
+                )
+                self._cb(device, adv)  # type: ignore[operator]
+
+            async def stop(self) -> None:
+                return None
+
+        gatt_tree = {
+            "schemaVersion": "1.0",
+            "services": [
+                {
+                    "uuid": bbq_scout.BLE_DIS_SERVICE_UUID,
+                    "characteristics": [
+                        {"uuid": bbq_scout.BLE_DIS_MODEL_CHAR_UUID, "properties": ["read"]}
+                    ],
+                }
+            ],
+        }
+        selected = {"address": "00:1A:2B:3C:4D:5E", "name": "CQ60"}
+
+        with mock.patch.object(bbq_scout, "_import_bleak", return_value=(object, FakeScanner)):
+            frames = asyncio.run(
+                bbq_scout.capture_stage_frames(
+                    selected=selected,
+                    client=FakeConnectedClient(),
+                    gatt_tree=gatt_tree,
+                    protocol_id="chefiq",
+                    protocol_class="A",
+                    duration_seconds=0.01,
+                )
+            )
+
+        self.assertEqual(len(frames), 1)
+        self.assertEqual(frames[0]["transport"], "ble_mfg")
+        self.assertEqual(frames[0]["companyId"], "05cd")
+        self.assertEqual(frames[0]["rawHex"], "0150ed00e200e200e300e400e400ed003916")
+
+    def test_terminal_copy_obeys_ste100_rules(self) -> None:
+        for warning in bbq_scout.SAFETY_WARNINGS:
+            self.assertTrue(warning.startswith("WARNING:"))
+            self.assertLessEqual(len(warning.split()), 20)
+
+        for stage in bbq_scout.BENCH_STAGES:
+            for line in stage["instructions"]:
+                words = line.split()
+                self.assertLessEqual(
+                    len(words),
+                    20,
+                    f"Instruction exceeds 20 words ({len(words)}): {line}",
+                )
+                self.assertIsNone(
+                    re.search(r"\b(has|have|had)\s+(been|[a-z]+ed)\b", line, re.IGNORECASE),
+                    f"Present/past perfect verb in: {line}",
+                )
+
+    def test_post_rejects_non_https_remote_url(self) -> None:
+        with self.assertRaises(ValueError):
+            bbq_scout.post_capture_bundle("http://example.com/probe-contribute", {})
+
+
+if __name__ == "__main__":
+    unittest.main()

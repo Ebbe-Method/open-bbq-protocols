@@ -11,7 +11,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build as esbuild } from 'esbuild';
@@ -21,6 +21,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const REPO_ROOT = resolve(__dirname, '..');
 const PROTOCOLS_DIR = join(REPO_ROOT, 'packages', 'protocols');
+const BBQ_SCOUT_SOURCE = join(REPO_ROOT, 'tools', 'bbq-scout', 'bbq_scout.py');
 
 function parseArgs(argv) {
   let outDir = join(REPO_ROOT, 'release-artifacts');
@@ -215,6 +216,14 @@ async function main() {
   if (!sample || sample.sensors.length !== 4 || bundleModule.brandLabelForProtocol('chefiq') !== 'Chef iQ') {
     throw new Error(`${mjsName} failed runtime decode self-test`);
   }
+  const hashedMac = await bundleModule.hashMacAddressAsync('00:1A:2B:3C:4D:5E');
+  if (
+    !bundleModule.isScrubbedMacAddress(hashedMac) ||
+    !Array.isArray(bundleModule.KNOWN_BLE_DISCOVERY_PROFILES) ||
+    bundleModule.KNOWN_BLE_DISCOVERY_PROFILES.length < 7
+  ) {
+    throw new Error(`${mjsName} failed scrubber/discovery self-test`);
+  }
 
   // 2. Build matching single-file TypeScript declarations
   const dtsFiles = collectDtsFiles(join(PROTOCOLS_DIR, 'dist', 'index.d.ts'));
@@ -252,8 +261,12 @@ async function main() {
     renameSync(packedPath, tgzPath);
   }
 
-  // 4. Write deterministic SHA256SUMS.txt
-  const artifactNames = [dtsName, mjsName, tgzName].sort();
+  // 4. Copy standalone bbq_scout.py helper alongside protocol artifacts
+  const scoutName = 'bbq_scout.py';
+  copyFileSync(BBQ_SCOUT_SOURCE, join(outDir, scoutName));
+
+  // 5. Write deterministic SHA256SUMS.txt
+  const artifactNames = [dtsName, mjsName, tgzName, scoutName].sort();
   const checksumLines = artifactNames.map((name) => `${sha256File(join(outDir, name))}  ${name}`);
   writeFileSync(join(outDir, 'SHA256SUMS.txt'), `${checksumLines.join('\n')}\n`, 'utf8');
 

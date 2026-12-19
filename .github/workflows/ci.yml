@@ -36,6 +36,9 @@ jobs:
       - name: Run unit tests
         run: npm test
 
+      - name: Run Python bbq-scout unit tests
+        run: python3 -m unittest discover -s tools/bbq-scout -p "test_*.py" -v
+
       - name: Validate Golden Capture Bundles
         run: npm run validate:fixtures
 
@@ -61,7 +64,16 @@ jobs:
           cp "release-artifacts/open-bbq-protocols-${VERSION}.d.ts" "$DENO_DIR/"
           cat > "$DENO_DIR/smoke.ts" <<EOF
           // @ts-types="./open-bbq-protocols-${VERSION}.d.ts"
-          import { decodeDeviceFrame, brandLabelForProtocol, VALID_SENSOR_ROLES } from "./open-bbq-protocols-${VERSION}.mjs";
+          import {
+            decodeDeviceFrame,
+            brandLabelForProtocol,
+            VALID_SENSOR_ROLES,
+            KNOWN_BLE_DISCOVERY_PROFILES,
+            KNOWN_BLE_SERVICE_UUIDS,
+            hashMacAddressAsync,
+            isScrubbedMacAddress,
+            scrubTextAsync,
+          } from "./open-bbq-protocols-${VERSION}.mjs";
           const reading = decodeDeviceFrame({
             protocol: "chefiq",
             address: "F2:FD:DD:B5:A1:B1",
@@ -71,6 +83,16 @@ jobs:
           });
           if (!reading || reading.sensors.length !== 4 || brandLabelForProtocol("chefiq") !== "Chef iQ" || !VALID_SENSOR_ROLES.has("tip")) {
             throw new Error("Deno smoke check failed");
+          }
+          const mac = await hashMacAddressAsync("00:1A:2B:3C:4D:5E");
+          const scrubbed = await scrubTextAsync("dad@example.com 00:1A:2B:3C:4D:5E");
+          if (
+            !isScrubbedMacAddress(mac) ||
+            scrubbed.includes("dad@example.com") ||
+            KNOWN_BLE_DISCOVERY_PROFILES.length < 7 ||
+            !KNOWN_BLE_SERVICE_UUIDS.includes("0000180a-0000-1000-8000-00805f9b34fb")
+          ) {
+            throw new Error("Deno scrubber/discovery smoke check failed");
           }
           EOF
           deno check --no-config "$DENO_DIR/smoke.ts"

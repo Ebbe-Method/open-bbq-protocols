@@ -1,9 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { isScrubbedMac } from '@open-bbq/test-harness';
+import { isScrubbedMac, validateGattTree, validateMetadata } from '@open-bbq/test-harness';
 import {
+  buildProbeContributePayload,
+  DEFAULT_PROBE_CONTRIBUTE_URL,
   hashMacAddress,
   hashSerial,
   parseUsbCaptureLine,
@@ -11,6 +13,7 @@ import {
   RETURN_SAFE_STAGES,
   scrubSample,
   scrubText,
+  submitScrubbedCapture,
   writeScrubbedBundle,
 } from '../src/index.js';
 
@@ -99,7 +102,7 @@ describe('@open-bbq/capture-cli scrubber & serial parser', () => {
     expect(parseUsbCaptureLine('not a capture line')).toBeNull();
   });
 
-  it('exposes all 6 return-safe capture stages and writes scrubbed bundles', () => {
+  it('writes scrubbed metadata.notes and gatt-tree.json when provided', () => {
     expect(RETURN_SAFE_STAGES).toHaveLength(6);
     const dir = mkdtempSync(join(tmpdir(), 'bbq-cap-'));
     try {
@@ -110,11 +113,29 @@ describe('@open-bbq/capture-cli scrubber & serial parser', () => {
           brand: 'TestBrand',
           model: 'T1',
           kind: 'probe',
-          protocolClass: 'A',
+          protocolClass: 'B',
           sensorCount: 2,
-          singleSlotGatt: false,
+          singleSlotGatt: true,
           provenance: 'synthetic',
           verificationStatus: 'captured',
+          notes: 'Owner bob@example.com on 192.168.1.9 MAC 00:11:22:33:44:55',
+        },
+        gattTree: {
+          schemaVersion: '1.0',
+          services: [
+            {
+              uuid: '0000180a-0000-1000-8000-00805f9b34fb',
+              description: 'Device Information for 00:11:22:33:44:55',
+              characteristics: [
+                {
+                  uuid: '00002a25-0000-1000-8000-00805f9b34fb',
+                  properties: ['read'],
+                  description: 'Serial Number',
+                  sampleValueHex: '534e31323334',
+                },
+              ],
+            },
+          ],
         },
         samples: [
           {
@@ -122,7 +143,7 @@ describe('@open-bbq/capture-cli scrubber & serial parser', () => {
             stage: 'baseline',
             frame: {
               address: '00:11:22:33:44:55',
-              transport: 'ble_mfg',
+              transport: 'gatt_notify',
               rawHex: '01020304',
             },
             expected: {},
@@ -131,11 +152,101 @@ describe('@open-bbq/capture-cli scrubber & serial parser', () => {
         notesMarkdown: 'Captured by bob@example.com on 00:11:22:33:44:55.',
         salt: 'unit-test',
       });
+
+      const metadataJson = JSON.parse(readFileSync(join(dir, 'metadata.json'), 'utf8'));
+      expect(validateMetadata(metadataJson)).toEqual([]);
+      expect(metadataJson.notes).not.toContain('bob@example.com');
+      expect(metadataJson.notes).not.toContain('192.168.1.9');
+      expect(metadataJson.notes).not.toContain('00:11:22:33:44:55');
+
+      const gattTreePath = join(dir, 'gatt-tree.json');
+      expect(existsSync(gattTreePath)).toBe(true);
+      const gattTreeJson = JSON.parse(readFileSync(gattTreePath, 'utf8'));
+      expect(validateGattTree(gattTreeJson)).toEqual([]);
+      expect(gattTreeJson.services[0].description).not.toContain('00:11:22:33:44:55');
+      expect(gattTreeJson.services[0].characteristics[0].sampleValueHex).not.toBe('534e31323334');
+
       const notes = readFileSync(join(dir, 'notes.md'), 'utf8');
       expect(notes).not.toContain('bob@example.com');
       expect(notes).not.toContain('00:11:22:33:44:55');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('builds scrubbed probe-contribute payloads and submits via POST', async () => {
+    const payload = buildProbeContributePayload({
+      metadata: {
+        schemaVersion: '1.0',
+        brand: 'MEATER',
+        model: 'MEATER+',
+        kind: 'probe',
+        protocolClass: 'B',
+        sensorCount: 2,
+        singleSlotGatt: true,
+        provenance: 'hardware-captured',
+        verificationStatus: 'captured',
+        notes: 'Captured by dad@example.com',
+      },
+      samples: [
+        {
+          timestamp: '2026-12-19T12:00:00Z',
+          stage: 'baseline',
+          frame: {
+            address: '00:1A:2B:3C:4D:5E',
+            transport: 'gatt_notify',
+            rawHex: '5801320030000000',
+          },
+          expected: { sensors: { tip: 71.6, ambient: 73.0 } },
+        },
+      ],
+      notesMarkdown: 'Clean kitchen test by dad@example.com',
+      salt: 'unit-test',
+    });
+
+    expect(payload.brand).toBe('MEATER');
+    expect(payload.captureMethod).toBe('capture-cli');
+    expect(payload.honeypot).toBe('');
+    expect(payload.metadata.notes).not.toContain('dad@example.com');
+    expect(payload.notes).not.toContain('dad@example.com');
+    expect(isScrubbedMac(payload.samples[0]!.frame.address)).toBe(true);
+
+    // Rejects insecure remote HTTP
+    const insecure = await submitScrubbedCapture('http://example.com/probe-contribute', payload);
+    expect(insecure.ok).toBe(false);
+    expect(insecure.error).toContain('insecure protocol');
+
+    // Posts to DEFAULT_PROBE_CONTRIBUTE_URL
+    let postedUrl = '';
+    let postedMethod = '';
+    let postedBody = '';
+    const result = await submitScrubbedCapture(
+      DEFAULT_PROBE_CONTRIBUTE_URL,
+      payload,
+      async (url, init) => {
+        postedUrl = url;
+        postedMethod = init?.method ?? '';
+        postedBody = init?.body ?? '';
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              receiptCode: 'SCOUT-ABC123',
+              githubIssueUrl: 'https://github.com/Ebbe-Method/open-bbq-protocols/issues/99',
+            }),
+        };
+      },
+    );
+
+    expect(postedUrl).toBe(DEFAULT_PROBE_CONTRIBUTE_URL);
+    expect(postedMethod).toBe('POST');
+    expect(JSON.parse(postedBody).brand).toBe('MEATER');
+    expect(result).toEqual({
+      ok: true,
+      status: 200,
+      receiptCode: 'SCOUT-ABC123',
+      githubIssueUrl: 'https://github.com/Ebbe-Method/open-bbq-protocols/issues/99',
+    });
   });
 });

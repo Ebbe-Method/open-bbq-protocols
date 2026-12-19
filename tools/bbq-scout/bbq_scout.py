@@ -1,0 +1,1221 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["bleak"]
+# ///
+"""Standalone BBQ probe capture helper (Python 3 + bleak).
+
+Run on macOS, Windows, or Linux with zero repo clone required.
+Captures passive BLE advertisements, full GATT service trees, and clean
+kitchen temperature checkpoints, then scrubs all personal data locally.
+
+MIT License — https://github.com/Ebbe-Method/open-bbq-protocols
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import copy
+import datetime
+import hashlib
+import json
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+SCHEMA_VERSION = "1.0"
+DEFAULT_SCRUB_SALT = "open-bbq-protocols-v1"
+DEFAULT_SUBMIT_URL = "https://api.braai.ai/functions/v1/probe-contribute"
+
+BLE_DIS_SERVICE_UUID = "0000180a-0000-1000-8000-00805f9b34fb"
+BLE_BATTERY_SERVICE_UUID = "0000180f-0000-1000-8000-00805f9b34fb"
+BLE_DIS_MODEL_CHAR_UUID = "00002a24-0000-1000-8000-00805f9b34fb"
+BLE_DIS_SERIAL_CHAR_UUID = "00002a25-0000-1000-8000-00805f9b34fb"
+BLE_DIS_FIRMWARE_CHAR_UUID = "00002a26-0000-1000-8000-00805f9b34fb"
+BLE_DIS_HARDWARE_CHAR_UUID = "00002a27-0000-1000-8000-00805f9b34fb"
+BLE_DIS_MANUFACTURER_CHAR_UUID = "00002a29-0000-1000-8000-00805f9b34fb"
+BLE_BATTERY_LEVEL_CHAR_UUID = "00002a19-0000-1000-8000-00805f9b34fb"
+MEATER_BATTERY_CHAR_UUID = "2adb4877-68d8-4884-bd3c-d83853bf27b8"
+
+BATTERY_ONLY_CHAR_UUIDS = frozenset((MEATER_BATTERY_CHAR_UUID, BLE_BATTERY_LEVEL_CHAR_UUID))
+PROTOCOLS_EMBEDDING_BATTERY = frozenset(("thermopro_tp938", "govee_h5055", "combustion"))
+COMPANY_IDS_EMBEDDING_BATTERY = frozenset(("ec88", "88ec", "0301", "09c7"))
+
+KNOWN_BLE_PROFILES: tuple[dict[str, Any], ...] = (
+    {
+        "id": "chefiq",
+        "brand": "Chef iQ",
+        "models": ("CQ60", "CQ60-4C-HUB"),
+        "protocolClass": "A",
+        "defaultSensorRole": "tip",
+        "promptExample": "72.5 or tip=72.5,ambient=74.0",
+        "companyIds": ("05cd",),
+        "serviceUuids": ("048a00ff-cd06-4d57-a048-ccd5cb9f8f43",),
+        "characteristicUuids": ("048af000-cd06-4d57-a048-ccd5cb9f8f43",),
+        "localNamePrefixes": ("CQ60", "CHEF iQ"),
+    },
+    {
+        "id": "meater",
+        "brand": "MEATER",
+        "models": ("MEATER", "MEATER+", "MEATER 2 Plus", "MEATER Pro"),
+        "protocolClass": "B",
+        "defaultSensorRole": "tip",
+        "promptExample": "72.5 or tip=72.5,ambient=74.0",
+        "companyIds": (),
+        "serviceUuids": (
+            "a75cc7fc-c956-488f-ac2a-2dbc08b63a04",
+            "c9e2746c-59f1-4e54-a0dd-e1e54555cf8b",
+        ),
+        "characteristicUuids": (
+            "7edda774-045e-4bbf-909b-45d1991a2876",
+            MEATER_BATTERY_CHAR_UUID,
+        ),
+        "localNamePrefixes": ("MEATER",),
+    },
+    {
+        "id": "thermopro_tp938",
+        "brand": "ThermoPro",
+        "models": ("TP938", "TP920W"),
+        "protocolClass": "B",
+        "defaultSensorRole": "grill",
+        "promptExample": "72.5 or grill=72.5",
+        "companyIds": (),
+        "serviceUuids": ("1086fff0-3343-4817-8bb2-b32206336ce8",),
+        "characteristicUuids": (
+            "1086fff1-3343-4817-8bb2-b32206336ce8",
+            "1086fff2-3343-4817-8bb2-b32206336ce8",
+        ),
+        "localNamePrefixes": ("TP938", "TP920"),
+    },
+    {
+        "id": "govee_h5055",
+        "brand": "Govee",
+        "models": ("H5055",),
+        "protocolClass": "A",
+        "defaultSensorRole": "probe1",
+        "promptExample": "72.5 or probe1=72.5,probe2=74.0",
+        "companyIds": ("ec88", "88ec", "0301"),
+        "serviceUuids": ("00005550-0000-1000-8000-00805f9b34fb",),
+        "characteristicUuids": (),
+        "localNamePrefixes": ("Govee_H5055", "GVH5055"),
+    },
+    {
+        "id": "inkbird_ibbq",
+        "brand": "Inkbird",
+        "models": ("IBT-2X", "IBT-4XS", "IBT-6XS"),
+        "protocolClass": "B",
+        "defaultSensorRole": "probe1",
+        "promptExample": "72.5 or probe1=72.5,probe2=74.0",
+        "companyIds": (),
+        "serviceUuids": ("0000fff0-0000-1000-8000-00805f9b34fb",),
+        "characteristicUuids": (
+            "0000fff2-0000-1000-8000-00805f9b34fb",
+            "0000fff4-0000-1000-8000-00805f9b34fb",
+            "0000fff5-0000-1000-8000-00805f9b34fb",
+        ),
+        "localNamePrefixes": ("iBBQ", "xBBQ", "IBT-"),
+    },
+    {
+        "id": "combustion",
+        "brand": "Combustion Inc.",
+        "models": ("Predictive Thermometer", "Predictive Thermometer Gen 2"),
+        "protocolClass": "A",
+        "defaultSensorRole": "tip",
+        "promptExample": "72.5 or tip=72.5,ambient=74.0",
+        "companyIds": ("09c7",),
+        "serviceUuids": (),
+        "characteristicUuids": (),
+        "localNamePrefixes": ("Combustion",),
+    },
+)
+
+# ASD-STE100 safety warnings and step instructions (active voice, imperative, <= 20 words).
+SAFETY_WARNINGS: tuple[str, ...] = (
+    "WARNING: Do not heat the metal tip above 195 F (90 C).",
+    "WARNING: Do not put a probe with a wire plug into water.",
+    "WARNING: Do not use smoke, oil, or food in this test.",
+)
+
+PRIVACY_NOTICE: tuple[str, ...] = (
+    "This tool removes your device ID, serial number, email, and IP address before it saves the file.",
+    "You do not need a GitHub account to send your file.",
+)
+
+BENCH_STAGES: tuple[dict[str, Any], ...] = (
+    {
+        "number": 1,
+        "stage": "baseline",
+        "title": "Room Temperature Test",
+        "optional": False,
+        "instructions": (
+            "Put the clean probe on a dry kitchen counter.",
+            "Wait 30 seconds until the probe temperature stops.",
+            "Press Enter to record data for 8 seconds.",
+        ),
+    },
+    {
+        "number": 2,
+        "stage": "ice-bath",
+        "title": "Ice Water Test",
+        "optional": False,
+        "instructions": (
+            "Fill a glass with ice and cold water.",
+            "Put the metal tip into the ice water.",
+            "Keep any wire plug dry above the water.",
+            "Wait 45 seconds.",
+            "Press Enter to record data.",
+        ),
+    },
+    {
+        "number": 3,
+        "stage": "kettle-ramp",
+        "title": "Hot Water Test",
+        "optional": False,
+        "instructions": (
+            "WARNING: Do not heat the metal tip above 195 F (90 C).",
+            "Fill a mug with hot tap water or warm kettle water (150 F to 185 F).",
+            "Put the metal tip into the hot water.",
+            "Wait 45 seconds.",
+            "Press Enter to record data.",
+        ),
+    },
+    {
+        "number": 4,
+        "stage": "gradient",
+        "title": "Split Sensor Test (Optional)",
+        "optional": True,
+        "instructions": (
+            "Put only the metal tip into cool water.",
+            "Keep the back handle in warm dry air.",
+            "Press Enter to record data, or type skip.",
+        ),
+    },
+    {
+        "number": 5,
+        "stage": "sentinel",
+        "title": "Charger or Off Test (Optional)",
+        "optional": True,
+        "instructions": (
+            "Remove the probe from water.",
+            "Dry the probe with a clean towel.",
+            "Put the probe into its charger, or unplug one wire sensor.",
+            "Press Enter to record data, or type skip.",
+        ),
+    },
+)
+
+MAC_RE = re.compile(
+    r"\b([0-9A-Fa-f]{2}):([0-9A-Fa-f]{2}):([0-9A-Fa-f]{2}):"
+    r"([0-9A-Fa-f]{2}):([0-9A-Fa-f]{2}):([0-9A-Fa-f]{2})\b"
+)
+EXACT_MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}$")
+EXACT_ANON_SERIAL_RE = re.compile(r"^anon-[0-9a-f]{12}$")
+COMPACT_HEX_MAC_RE = re.compile(r"^[0-9a-f]{12}$")
+EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
+IPV4_RE = re.compile(
+    r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b"
+)
+BEARER_RE = re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]+=*", re.IGNORECASE)
+WIFI_SECRET_RE = re.compile(
+    r'((?:ssid|psk|wifi_password|password|api[_-]?key)\s*[:=]\s*)(?:"[^"]*"|\'[^\']*\'|\S+)',
+    re.IGNORECASE,
+)
+
+
+def utc_now_iso() -> str:
+    return (
+        datetime.datetime.now(datetime.timezone.utc)
+        .replace(microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+
+
+def slugify(text: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", text.strip().lower()).strip("-")
+    return slug or "probe"
+
+
+def is_scrubbed_mac(mac: str) -> bool:
+    trimmed = mac.strip()
+    if not EXACT_MAC_RE.match(trimmed):
+        return False
+    first_octet = int(trimmed[:2], 16)
+    return (first_octet & 0x02) != 0
+
+
+def hash_mac_address(mac: str, salt: str = DEFAULT_SCRUB_SALT) -> str:
+    """Deterministically hash a hardware MAC/ID into a locally-administered unicast MAC.
+
+    Byte-for-byte parity with packages/protocols/src/scrubber.ts:
+      digest = sha256(f"{salt}:mac:{mac.strip().upper()}")
+      b0 = (digest[0] | 0x02) & 0xFE
+    """
+    normalized = mac.strip().upper()
+    digest = hashlib.sha256(f"{salt}:mac:{normalized}".encode("utf-8")).digest()
+    b0 = (digest[0] | 0x02) & 0xFE
+    octets = (b0, digest[1], digest[2], digest[3], digest[4], digest[5])
+    return ":".join(f"{b:02X}" for b in octets)
+
+
+def hash_serial(serial: str, salt: str = DEFAULT_SCRUB_SALT) -> str:
+    """Deterministically anonymize a device serial into `anon-<12 hex>`."""
+    digest_hex = hashlib.sha256(f"{salt}:serial:{serial.strip()}".encode("utf-8")).hexdigest()[:12]
+    return f"anon-{digest_hex}"
+
+
+def scrub_combustion_serial(hex_str: str, salt: str = DEFAULT_SCRUB_SALT) -> str:
+    """Anonymize Combustion Inc. 0x09C7 4-byte binary serial while keeping temp bytes."""
+    lower = hex_str.lower()
+    has_company_prefix = len(lower) >= 40 and lower.startswith("c709")
+    serial_offset = 6 if has_company_prefix else 2
+    min_chars = 40 if has_company_prefix else 36
+    if len(lower) < min_chars:
+        return lower
+    product_type_hex = lower[serial_offset - 2 : serial_offset]
+    if product_type_hex != "01":
+        return lower
+    orig_serial_hex = lower[serial_offset : serial_offset + 8]
+    hashed_serial_hex = hashlib.sha256(
+        f"{salt}:combustion-serial:{orig_serial_hex}".encode("utf-8")
+    ).hexdigest()[:8]
+    return lower[:serial_offset] + hashed_serial_hex + lower[serial_offset + 8 :]
+
+
+def scrub_text(text: str, salt: str = DEFAULT_SCRUB_SALT) -> str:
+    """Scrub MAC addresses, emails, IPv4 addresses, Bearer tokens, and Wi-Fi/API secrets."""
+    out = MAC_RE.sub(lambda m: hash_mac_address(m.group(0), salt), text)
+    out = EMAIL_RE.sub("[redacted-email]", out)
+    out = IPV4_RE.sub("[redacted-ip]", out)
+    out = BEARER_RE.sub("Bearer [redacted-token]", out)
+    out = WIFI_SECRET_RE.sub(r"\1[redacted]", out)
+    return out
+
+
+def _is_dis_serial_uuid(uuid_str: str) -> bool:
+    norm = uuid_str.strip().lower().removeprefix("0x")
+    return norm == BLE_DIS_SERIAL_CHAR_UUID or norm == "2a25"
+
+
+def _is_already_anon_serial_hex(hex_str: str) -> bool:
+    lower = hex_str.strip().lower()
+    if len(lower) != 34 or not re.fullmatch(r"[0-9a-f]{34}", lower):
+        return False
+    try:
+        ascii_val = bytes.fromhex(lower).decode("ascii")
+    except ValueError:
+        return False
+    return bool(EXACT_ANON_SERIAL_RE.match(ascii_val))
+
+
+def _format_compact_hex_as_mac(compact_hex: str) -> str:
+    upper = compact_hex.upper()
+    return ":".join(upper[i : i + 2] for i in range(0, 12, 2))
+
+
+def _scrub_embedded_mac_at_offset(hex_str: str, char_offset: int, salt: str) -> str:
+    mac_slice = hex_str[char_offset : char_offset + 12]
+    if not COMPACT_HEX_MAC_RE.match(mac_slice):
+        return hex_str
+    hashed_compact = hash_mac_address(_format_compact_hex_as_mac(mac_slice), salt).replace(":", "").lower()
+    return hex_str[:char_offset] + hashed_compact + hex_str[char_offset + 12 :]
+
+
+def scrub_sample(sample: dict[str, Any], salt: str = DEFAULT_SCRUB_SALT) -> dict[str, Any]:
+    """Scrub a single Golden Capture Bundle sample with exact TypeScript scrubber parity."""
+    cloned = copy.deepcopy(sample)
+    frame = cloned.get("frame", {})
+    orig_mac = str(frame.get("address", "00:00:00:00:00:00")).strip().upper()
+    orig_compact = orig_mac.replace(":", "").lower()
+    scrubbed_mac = hash_mac_address(orig_mac, salt)
+    scrubbed_compact = scrubbed_mac.replace(":", "").lower()
+
+    proto = str(frame.get("protocol", "")).lower()
+    company_id = str(frame.get("companyId", "")).lower()
+    local_name_lower = str(frame.get("localName", "")).lower()
+    is_combustion = proto == "combustion" or company_id == "09c7"
+    is_chefiq = proto in ("chefiq", "chef_iq", "cq60", "chefiq_cq60") or company_id == "05cd"
+    is_inkbird_passive = frame.get("transport") == "ble_mfg" and (
+        proto in ("inkbird_ibbq", "inkbird", "ibbq", "ibt-2x", "ibt-4xs", "ibt-6xs")
+        or local_name_lower.startswith(("ibbq", "xbbq", "ibt-"))
+    )
+
+    def replace_embedded(hex_val: str | None, is_primary_raw: bool) -> str | None:
+        if not hex_val:
+            return None
+        out = hex_val.lower()
+        # Protocol-aware MAC anonymization (works even when frame.address is a macOS CoreBluetooth UUID)
+        if is_chefiq and len(out) >= 16 and out.startswith("03"):
+            out = _scrub_embedded_mac_at_offset(out, 4, salt)
+        elif is_primary_raw and is_inkbird_passive and len(out) >= 24:
+            out = _scrub_embedded_mac_at_offset(out, 4, salt)
+        if COMPACT_HEX_MAC_RE.match(orig_compact) and orig_compact in out:
+            out = out.replace(orig_compact, scrubbed_compact)
+        if is_primary_raw and is_combustion:
+            out = scrub_combustion_serial(out, salt)
+        return out
+
+    frame["address"] = scrubbed_mac
+    if "rawHex" in frame and frame["rawHex"] is not None:
+        frame["rawHex"] = replace_embedded(str(frame["rawHex"]), True)
+    if "statusHex" in frame and frame["statusHex"] is not None:
+        frame["statusHex"] = replace_embedded(str(frame["statusHex"]), False)
+    if "localName" in frame and frame["localName"] is not None:
+        frame["localName"] = scrub_text(str(frame["localName"]), salt)
+
+    cloned["frame"] = frame
+    if "description" in cloned and cloned["description"] is not None:
+        cloned["description"] = scrub_text(str(cloned["description"]), salt)
+    return cloned
+
+
+def scrub_metadata(metadata: dict[str, Any], salt: str = DEFAULT_SCRUB_SALT) -> dict[str, Any]:
+    cloned = copy.deepcopy(metadata)
+    if "notes" in cloned and cloned["notes"] is not None:
+        cloned["notes"] = scrub_text(str(cloned["notes"]), salt)
+    return cloned
+
+
+def scrub_gatt_tree(
+    gatt_tree: dict[str, Any] | None, salt: str = DEFAULT_SCRUB_SALT
+) -> dict[str, Any] | None:
+    if gatt_tree is None:
+        return None
+    cloned = copy.deepcopy(gatt_tree)
+    for svc in cloned.get("services", []):
+        if "description" in svc and svc["description"] is not None:
+            svc["description"] = scrub_text(str(svc["description"]), salt)
+        for ch in svc.get("characteristics", []):
+            if "description" in ch and ch["description"] is not None:
+                ch["description"] = scrub_text(str(ch["description"]), salt)
+            if (
+                "sampleValueHex" in ch
+                and ch["sampleValueHex"] is not None
+                and _is_dis_serial_uuid(str(ch.get("uuid", "")))
+                and not _is_already_anon_serial_hex(str(ch["sampleValueHex"]))
+            ):
+                anon_serial = hash_serial(str(ch["sampleValueHex"]), salt)
+                ch["sampleValueHex"] = anon_serial.encode("utf-8").hex()
+    return cloned
+
+
+def scrub_bundle(bundle: dict[str, Any], salt: str = DEFAULT_SCRUB_SALT) -> dict[str, Any]:
+    """Scrub a full probe-contribute / Golden Capture Bundle JSON object."""
+    cloned = copy.deepcopy(bundle)
+    if isinstance(cloned.get("metadata"), dict):
+        cloned["metadata"] = scrub_metadata(cloned["metadata"], salt)
+    if isinstance(cloned.get("samples"), list):
+        cloned["samples"] = [scrub_sample(s, salt) for s in cloned["samples"]]
+    if "gattTree" in cloned:
+        cloned["gattTree"] = scrub_gatt_tree(cloned["gattTree"], salt)
+    if isinstance(cloned.get("notes"), str):
+        cloned["notes"] = scrub_text(cloned["notes"], salt)
+    return cloned
+
+
+def match_known_profile(
+    local_name: str | None = None,
+    company_ids: list[str] | tuple[str, ...] = (),
+    service_uuids: list[str] | tuple[str, ...] = (),
+    probe_hint: str | None = None,
+) -> dict[str, Any] | None:
+    """Match a discovered BLE device against KNOWN_BLE_PROFILES."""
+    norm_name = (local_name or "").strip().lower()
+    norm_cids = {c.strip().lower().removeprefix("0x").zfill(4) for c in company_ids}
+    norm_svcs = {u.strip().lower() for u in service_uuids}
+
+    for profile in KNOWN_BLE_PROFILES:
+        if any(cid in norm_cids for cid in profile["companyIds"]):
+            return profile
+        if any(svc in norm_svcs for svc in profile["serviceUuids"]):
+            return profile
+        if norm_name and any(
+            norm_name.startswith(prefix.lower()) for prefix in profile["localNamePrefixes"]
+        ):
+            return profile
+
+    if probe_hint:
+        hint = probe_hint.strip().lower()
+        for profile in KNOWN_BLE_PROFILES:
+            if (
+                hint == profile["id"]
+                or hint in profile["brand"].lower()
+                or any(hint in m.lower() for m in profile["models"])
+            ):
+                if norm_name and hint in norm_name:
+                    return profile
+    return None
+
+
+def default_sensor_role_for_profile(profile: dict[str, Any] | None) -> str:
+    """Return the primary sensor role expected by the matched protocol decoder."""
+    if profile and isinstance(profile.get("defaultSensorRole"), str):
+        return str(profile["defaultSensorRole"])
+    return "tip"
+
+
+def parse_reference_temperatures(
+    raw_input: str, default_role: str = "tip"
+) -> tuple[dict[str, float], str]:
+    """Parse plain user temperature entry into expected sensor map and unit.
+
+    Accepts either a single number (e.g. '72.5' or '22.5 C') mapped to `default_role`
+    or role=temp pairs (e.g. 'tip=72.5, ambient=74.0' or 'probe1=72.5, probe2=74.0').
+    """
+    cleaned = raw_input.strip()
+    if not cleaned:
+        return {}, "F"
+
+    unit = "F"
+    if re.search(r"\b[Cc]\b|°C$", cleaned):
+        unit = "C"
+    cleaned_no_unit = re.sub(r"°?[FfCc]\b", "", cleaned).strip()
+
+    if "=" not in cleaned_no_unit:
+        try:
+            value = float(cleaned_no_unit)
+            role_key = default_role.strip().lower() or "tip"
+            return {role_key: round(value, 1)}, unit
+        except ValueError:
+            return {}, unit
+
+    sensors: dict[str, float] = {}
+    for part in cleaned_no_unit.split(","):
+        item = part.strip()
+        if not item or "=" not in item:
+            continue
+        role, val_str = item.split("=", 1)
+        role_key = role.strip().lower()
+        try:
+            sensors[role_key] = round(float(val_str.strip()), 1)
+        except ValueError:
+            continue
+    return sensors, unit
+
+
+def is_battery_or_status_only_frame(frame: dict[str, Any]) -> bool:
+    """Return True if a captured frame carries only battery/status telemetry (no sensor temps)."""
+    source_id = str(frame.get("sourceId", "")).strip().lower()
+    if source_id in BATTERY_ONLY_CHAR_UUIDS:
+        return True
+    protocol = str(frame.get("protocol", "")).strip().lower()
+    company_id = str(frame.get("companyId", "")).strip().lower()
+    raw_hex = str(frame.get("rawHex", "")).strip().lower()
+    if (
+        frame.get("transport") == "ble_mfg"
+        and (protocol == "chefiq" or company_id == "05cd")
+        and raw_hex.startswith("03")
+    ):
+        return True
+    return False
+
+
+def _frame_embeds_battery(frame: dict[str, Any]) -> bool:
+    if frame.get("statusHex") or frame.get("battery") is not None:
+        return True
+    protocol = str(frame.get("protocol", "")).strip().lower()
+    company_id = str(frame.get("companyId", "")).strip().lower()
+    return protocol in PROTOCOLS_EMBEDDING_BATTERY or company_id in COMPANY_IDS_EMBEDDING_BATTERY
+
+
+def _matching_companion_status_hex(
+    telemetry_frame: dict[str, Any], status_frames: list[dict[str, Any]]
+) -> tuple[str | None, int | None]:
+    """Find a companion statusHex (MEATER battery char or Chef iQ 0x03 record) to merge."""
+    protocol = str(telemetry_frame.get("protocol", "")).strip().lower()
+    company_id = str(telemetry_frame.get("companyId", "")).strip().lower()
+
+    for idx, sf in enumerate(status_frames):
+        sf_source = str(sf.get("sourceId", "")).strip().lower()
+        sf_raw = str(sf.get("rawHex", "")).strip().lower()
+        if not sf_raw:
+            continue
+        if sf_source == MEATER_BATTERY_CHAR_UUID and (
+            protocol in ("meater", "meater2")
+            or str(telemetry_frame.get("sourceId", "")).strip().lower()
+            == "7edda774-045e-4bbf-909b-45d1991a2876"
+        ):
+            return sf_raw, idx
+        if (
+            sf.get("transport") == "ble_mfg"
+            and sf_raw.startswith("03")
+            and (protocol == "chefiq" or company_id == "05cd")
+        ):
+            return sf_raw, idx
+    return None, None
+
+
+def build_stage_samples(
+    frames: list[dict[str, Any]],
+    *,
+    stage: str,
+    description: str,
+    sensors_map: dict[str, float],
+    unit: str = "F",
+    battery_pct: int | None = None,
+    timestamp: str | None = None,
+) -> list[dict[str, Any]]:
+    """Build stage samples, merging companion status frames and assigning valid expectations per frame."""
+    now_iso = timestamp or utc_now_iso()
+    telemetry_frames: list[dict[str, Any]] = []
+    status_frames: list[dict[str, Any]] = []
+
+    for frame in frames:
+        if is_battery_or_status_only_frame(frame):
+            status_frames.append(copy.deepcopy(frame))
+        else:
+            telemetry_frames.append(copy.deepcopy(frame))
+
+    samples: list[dict[str, Any]] = []
+    merged_status_indices: set[int] = set()
+
+    for frame in telemetry_frames:
+        companion_hex, merged_idx = _matching_companion_status_hex(frame, status_frames)
+        if companion_hex and merged_idx is not None and not frame.get("statusHex"):
+            frame["statusHex"] = companion_hex
+            merged_status_indices.add(merged_idx)
+
+        expected: dict[str, Any] = {}
+        if sensors_map:
+            expected["sensors"] = dict(sensors_map)
+            if unit == "C":
+                expected["unit"] = "C"
+        if battery_pct is not None and _frame_embeds_battery(frame):
+            expected["batteryPct"] = battery_pct
+
+        samples.append(
+            {
+                "timestamp": now_iso,
+                "stage": stage,
+                "description": description,
+                "frame": frame,
+                "expected": expected,
+            }
+        )
+
+    for idx, sf in enumerate(status_frames):
+        if idx in merged_status_indices:
+            continue
+        expected_status: dict[str, Any] = {}
+        if battery_pct is not None:
+            expected_status["batteryPct"] = battery_pct
+        samples.append(
+            {
+                "timestamp": now_iso,
+                "stage": stage,
+                "description": f"{description} (battery/status)",
+                "frame": sf,
+                "expected": expected_status,
+            }
+        )
+
+    return samples
+
+
+def build_capture_bundle(
+    *,
+    brand: str,
+    model: str,
+    protocol_class: str,
+    sensor_count: int,
+    single_slot_gatt: bool,
+    samples: list[dict[str, Any]],
+    gatt_tree: dict[str, Any] | None = None,
+    protocol: str | None = None,
+    fw_rev: str | None = None,
+    hw_rev: str | None = None,
+    notes: str = "",
+    salt: str = DEFAULT_SCRUB_SALT,
+) -> dict[str, Any]:
+    """Build and privacy-scrub a Golden Capture Bundle / probe-contribute JSON document."""
+    metadata: dict[str, Any] = {
+        "schemaVersion": SCHEMA_VERSION,
+        "brand": brand.strip() or "Unknown",
+        "model": model.strip() or "Unknown",
+        "kind": "probe",
+        "protocolClass": protocol_class if protocol_class in ("A", "B", "C") else "A",
+        "sensorCount": max(1, int(sensor_count)),
+        "singleSlotGatt": bool(single_slot_gatt),
+        "provenance": "hardware-captured",
+        "verificationStatus": "captured",
+        "capturedAt": utc_now_iso(),
+    }
+    if protocol:
+        metadata["protocol"] = protocol
+    if fw_rev:
+        metadata["fwRev"] = fw_rev
+    if hw_rev:
+        metadata["hwRev"] = hw_rev
+    if notes.strip():
+        metadata["notes"] = notes.strip()
+
+    notes_markdown = notes.strip() or (
+        f"# {metadata['brand']} {metadata['model']} Capture Notes\n\n"
+        "- Clean kitchen bench test completed with bbq_scout.py.\n"
+        "- Device IDs, serial numbers, and personal details removed locally.\n"
+    )
+
+    bundle = {
+        "schemaVersion": SCHEMA_VERSION,
+        "brand": metadata["brand"],
+        "model": metadata["model"],
+        "kind": metadata["kind"],
+        "protocolClass": metadata["protocolClass"],
+        "sensorCount": metadata["sensorCount"],
+        "singleSlotGatt": metadata["singleSlotGatt"],
+        "captureMethod": "bbq-scout",
+        "metadata": metadata,
+        "gattTree": gatt_tree,
+        "samples": samples,
+        "notes": notes_markdown,
+        "honeypot": "",
+    }
+    return scrub_bundle(bundle, salt=salt)
+
+
+def post_capture_bundle(submit_url: str, bundle: dict[str, Any], timeout: int = 20) -> dict[str, Any]:
+    """POST a scrubbed capture bundle JSON to probe-contribute over HTTPS."""
+    parsed = urllib.parse.urlparse(submit_url)
+    is_local = parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1")
+    if parsed.scheme != "https" and not is_local:
+        raise ValueError("Use an https:// URL for upload.")
+
+    body = json.dumps(bundle).encode("utf-8")
+    req = urllib.request.Request(
+        submit_url,
+        data=body,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "open-bbq-protocols-bbq-scout/1.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(raw) if raw.strip() else {}
+            return {
+                "ok": 200 <= resp.status < 300,
+                "status": resp.status,
+                "receiptCode": data.get("receiptCode"),
+                "githubIssueUrl": data.get("githubIssueUrl"),
+            }
+    except urllib.error.HTTPError as err:
+        raw = err.read().decode("utf-8", errors="replace")
+        try:
+            data = json.loads(raw)
+            msg = data.get("error") or data.get("message") or f"HTTP {err.code}"
+        except Exception:
+            msg = f"HTTP {err.code}"
+        return {"ok": False, "status": err.code, "error": msg}
+    except urllib.error.URLError as err:
+        return {"ok": False, "status": 0, "error": str(err.reason)}
+
+
+def _import_bleak() -> tuple[Any, Any]:
+    try:
+        from bleak import BleakClient, BleakScanner  # type: ignore[import-not-found]
+    except ImportError:
+        print("Error: This tool needs the Python package 'bleak'.")
+        print("Run: pip install bleak")
+        print("Or run: uvx --with bleak python3 bbq_scout.py")
+        sys.exit(1)
+    return BleakClient, BleakScanner
+
+
+async def scan_ble_devices(
+    scan_seconds: float, probe_hint: str | None = None
+) -> list[dict[str, Any]]:
+    _, BleakScanner = _import_bleak()
+    print(f"\nScan nearby Bluetooth devices for {int(scan_seconds)} seconds...")
+    discovered = await BleakScanner.discover(timeout=scan_seconds, return_adv=True)
+
+    results: list[dict[str, Any]] = []
+    for _key, (device, adv) in discovered.items():
+        mfg_map: dict[str, str] = {}
+        for cid_int, raw_bytes in (adv.manufacturer_data or {}).items():
+            cid_hex = f"{cid_int:04x}"
+            mfg_map[cid_hex] = bytes(raw_bytes).hex()
+
+        svc_data_map: dict[str, str] = {}
+        for svc_uuid, raw_bytes in (adv.service_data or {}).items():
+            svc_data_map[svc_uuid.lower()] = bytes(raw_bytes).hex()
+
+        svc_uuids = [u.lower() for u in (adv.service_uuids or [])]
+        local_name = adv.local_name or device.name or ""
+        profile = match_known_profile(
+            local_name=local_name,
+            company_ids=list(mfg_map.keys()),
+            service_uuids=svc_uuids,
+            probe_hint=probe_hint,
+        )
+        hint_match = bool(
+            probe_hint
+            and (
+                probe_hint.lower() in local_name.lower()
+                or (profile and probe_hint.lower() in profile["brand"].lower())
+                or (profile and probe_hint.lower() == profile["id"])
+            )
+        )
+        results.append(
+            {
+                "device": device,
+                "address": str(device.address),
+                "name": local_name or "(No Name)",
+                "rssi": adv.rssi if adv.rssi is not None else -127,
+                "manufacturerData": mfg_map,
+                "serviceData": svc_data_map,
+                "serviceUuids": svc_uuids,
+                "profile": profile,
+                "hintMatch": hint_match,
+            }
+        )
+
+    results.sort(
+        key=lambda item: (
+            0 if item["hintMatch"] else (1 if item["profile"] else 2),
+            -int(item["rssi"]),
+        )
+    )
+    return results
+
+
+async def inspect_gatt_tree(
+    device: Any, salt: str
+) -> tuple[dict[str, Any] | None, dict[str, Any], Any | None]:
+    """Connect to GATT, dump gatt-tree.json, read DIS (0x180A) and Battery (0x180F)."""
+    BleakClient, _ = _import_bleak()
+    dis_info: dict[str, Any] = {}
+    client = BleakClient(device, timeout=12.0)
+    try:
+        await client.connect()
+    except Exception:
+        return None, dis_info, None
+
+    services_out: list[dict[str, Any]] = []
+    for service in client.services:
+        svc_uuid = service.uuid.lower()
+        chars_out: list[dict[str, Any]] = []
+        for char in service.characteristics:
+            ch_uuid = char.uuid.lower()
+            props = sorted(str(p).lower() for p in char.properties)
+            ch_entry: dict[str, Any] = {
+                "uuid": ch_uuid,
+                "properties": props,
+            }
+            if char.description:
+                ch_entry["description"] = str(char.description)
+
+            if "read" in props:
+                try:
+                    raw = bytes(await client.read_gatt_char(char.uuid))
+                    if _is_dis_serial_uuid(ch_uuid):
+                        anon = hash_serial(raw.hex(), salt)
+                        ch_entry["sampleValueHex"] = anon.encode("utf-8").hex()
+                    else:
+                        ch_entry["sampleValueHex"] = raw.hex()
+                        if ch_uuid == BLE_DIS_MODEL_CHAR_UUID:
+                            dis_info["model"] = raw.decode("utf-8", errors="ignore").strip("\x00 ")
+                        elif ch_uuid == BLE_DIS_FIRMWARE_CHAR_UUID:
+                            dis_info["fwRev"] = raw.decode("utf-8", errors="ignore").strip("\x00 ")
+                        elif ch_uuid == BLE_DIS_HARDWARE_CHAR_UUID:
+                            dis_info["hwRev"] = raw.decode("utf-8", errors="ignore").strip("\x00 ")
+                        elif ch_uuid == BLE_DIS_MANUFACTURER_CHAR_UUID:
+                            dis_info["brand"] = raw.decode("utf-8", errors="ignore").strip("\x00 ")
+                        elif ch_uuid == BLE_BATTERY_LEVEL_CHAR_UUID and len(raw) >= 1:
+                            dis_info["batteryPct"] = int(raw[0])
+                except Exception:
+                    pass
+            chars_out.append(ch_entry)
+
+        svc_entry: dict[str, Any] = {
+            "uuid": svc_uuid,
+            "characteristics": chars_out,
+        }
+        if service.description:
+            svc_entry["description"] = str(service.description)
+        services_out.append(svc_entry)
+
+    gatt_tree = {"schemaVersion": SCHEMA_VERSION, "services": services_out}
+    return gatt_tree, dis_info, client
+
+
+async def capture_stage_frames(
+    *,
+    selected: dict[str, Any],
+    client: Any | None,
+    gatt_tree: dict[str, Any] | None,
+    protocol_id: str | None,
+    protocol_class: str = "B",
+    duration_seconds: float = 8.0,
+) -> list[dict[str, Any]]:
+    """Capture notify/read GATT frames for Class B/C probes, or passive BLE ads for Class A probes."""
+    captured: list[dict[str, Any]] = []
+    address = selected["address"]
+    local_name = None if selected["name"] == "(No Name)" else selected["name"]
+
+    use_gatt = (
+        protocol_class != "A"
+        and client is not None
+        and client.is_connected
+        and gatt_tree is not None
+    )
+
+    if use_gatt:
+        subscribed: list[str] = []
+        readable_chars: list[tuple[str, str]] = []
+        notified_chars: set[str] = set()
+
+        for svc in gatt_tree.get("services", []):
+            svc_uuid = svc["uuid"]
+            if svc_uuid == BLE_DIS_SERVICE_UUID:
+                continue
+            for ch in svc.get("characteristics", []):
+                ch_uuid = ch["uuid"]
+                props = ch.get("properties", [])
+                if "notify" in props or "indicate" in props:
+                    def _make_handler(s_uuid: str, c_uuid: str) -> Any:
+                        def _cb(_sender: Any, data: bytearray) -> None:
+                            notified_chars.add(c_uuid)
+                            frame: dict[str, Any] = {
+                                "address": address,
+                                "transport": "gatt_notify",
+                                "serviceUuid": s_uuid,
+                                "sourceId": c_uuid,
+                                "rawHex": bytes(data).hex(),
+                            }
+                            if protocol_id:
+                                frame["protocol"] = protocol_id
+                            if local_name:
+                                frame["localName"] = local_name
+                            captured.append(frame)
+
+                        return _cb
+
+                    try:
+                        await client.start_notify(ch_uuid, _make_handler(svc_uuid, ch_uuid))
+                        subscribed.append(ch_uuid)
+                    except Exception:
+                        pass
+                if "read" in props and not _is_dis_serial_uuid(ch_uuid):
+                    readable_chars.append((svc_uuid, ch_uuid))
+
+        await asyncio.sleep(duration_seconds)
+
+        for ch_uuid in subscribed:
+            try:
+                await client.stop_notify(ch_uuid)
+            except Exception:
+                pass
+
+        for svc_uuid, ch_uuid in readable_chars:
+            if ch_uuid in notified_chars:
+                continue
+            try:
+                raw = bytes(await client.read_gatt_char(ch_uuid))
+                if raw:
+                    frame = {
+                        "address": address,
+                        "transport": "gatt_read",
+                        "serviceUuid": svc_uuid,
+                        "sourceId": ch_uuid,
+                        "rawHex": raw.hex(),
+                    }
+                    if protocol_id:
+                        frame["protocol"] = protocol_id
+                    if local_name:
+                        frame["localName"] = local_name
+                    captured.append(frame)
+            except Exception:
+                pass
+
+        if any(not is_battery_or_status_only_frame(f) for f in captured):
+            return captured
+
+    # Passive BLE advertisement capture for Class A probes (and GATT devices that yielded no telemetry)
+    _, BleakScanner = _import_bleak()
+    target_addr = address.lower()
+
+    def _on_adv(device: Any, adv: Any) -> None:
+        if str(device.address).lower() != target_addr:
+            return
+        for cid_int, raw_bytes in (adv.manufacturer_data or {}).items():
+            frame: dict[str, Any] = {
+                "address": str(device.address),
+                "transport": "ble_mfg",
+                "companyId": f"{cid_int:04x}",
+                "rawHex": bytes(raw_bytes).hex(),
+            }
+            if adv.rssi is not None:
+                frame["rssi"] = int(adv.rssi)
+            if protocol_id:
+                frame["protocol"] = protocol_id
+            if adv.local_name or local_name:
+                frame["localName"] = adv.local_name or local_name
+            captured.append(frame)
+        for svc_uuid, raw_bytes in (adv.service_data or {}).items():
+            frame = {
+                "address": str(device.address),
+                "transport": "ble_service_data",
+                "serviceUuid": svc_uuid.lower(),
+                "rawHex": bytes(raw_bytes).hex(),
+            }
+            if adv.rssi is not None:
+                frame["rssi"] = int(adv.rssi)
+            if protocol_id:
+                frame["protocol"] = protocol_id
+            if adv.local_name or local_name:
+                frame["localName"] = adv.local_name or local_name
+            captured.append(frame)
+
+    scanner = BleakScanner(detection_callback=_on_adv)
+    await scanner.start()
+    try:
+        await asyncio.sleep(duration_seconds)
+    finally:
+        await scanner.stop()
+    return captured
+
+
+def _deduplicate_frames(frames: list[dict[str, Any]], limit: int = 3) -> list[dict[str, Any]]:
+    seen: set[tuple[str, str, str]] = set()
+    kept: list[dict[str, Any]] = []
+    for frame in frames:
+        key = (
+            str(frame.get("transport", "")),
+            str(frame.get("sourceId", frame.get("companyId", ""))),
+            str(frame.get("rawHex", "")),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append(frame)
+        if len(kept) >= limit:
+            break
+    return kept
+
+
+async def run_interactive(args: argparse.Namespace) -> int:
+    print("\n=== Open BBQ Protocols — Probe Capture Helper ===")
+    for warning in SAFETY_WARNINGS:
+        print(warning)
+    print("")
+    for line in PRIVACY_NOTICE:
+        print(line)
+    print("\nTurn on your probe and keep it near this computer.")
+    print("Close the probe phone app before you start.")
+    input("Press Enter to start the Bluetooth scan: ")
+
+    devices = await scan_ble_devices(args.scan_seconds, args.probe)
+    if not devices:
+        print("No Bluetooth devices appeared. Check Bluetooth power and try again.")
+        return 1
+
+    print("\nNearby Bluetooth devices:")
+    shown = devices[:20]
+    for idx, item in enumerate(shown, start=1):
+        tag = ""
+        if item["hintMatch"]:
+            tag = " [MATCH]"
+        elif item["profile"]:
+            tag = f" [{item['profile']['brand']}]"
+        cids = ",".join(item["manufacturerData"].keys()) or "-"
+        print(f"  {idx:2d}. {item['name']}{tag}  RSSI {item['rssi']} dBm  CompanyID {cids}")
+
+    while True:
+        choice = input("\nType the number for your probe: ").strip()
+        if choice.isdigit() and 1 <= int(choice) <= len(shown):
+            selected = shown[int(choice) - 1]
+            break
+        print("Type a valid number from the list.")
+
+    profile = selected["profile"]
+    print("\nConnect to the probe and read its Bluetooth table...")
+    gatt_tree, dis_info, client = await inspect_gatt_tree(selected["device"], args.salt)
+
+    if gatt_tree is not None:
+        print(f"The probe connected. Found {len(gatt_tree['services'])} Bluetooth service(s).")
+    else:
+        print("Direct connection did not open. Use passive broadcast mode.")
+
+    default_brand = dis_info.get("brand") or (profile["brand"] if profile else (args.probe or ""))
+    default_model = dis_info.get("model") or (profile["models"][0] if profile else selected["name"])
+    brand = input(f"Type probe brand [{default_brand or 'Example: MEATER'}]: ").strip() or default_brand or "Unknown"
+    model = input(f"Type probe model [{default_model or 'Example: MEATER+'}]: ").strip() or default_model or "Unknown"
+    sensor_count_raw = input("Type sensor count on one probe [2]: ").strip()
+    sensor_count = int(sensor_count_raw) if sensor_count_raw.isdigit() and int(sensor_count_raw) >= 1 else 2
+
+    protocol_class = "B" if gatt_tree is not None else "A"
+    if profile and profile.get("protocolClass") in ("A", "B", "C"):
+        protocol_class = profile["protocolClass"]
+
+    if protocol_class == "A" and client is not None and client.is_connected:
+        # Disconnect GATT so Class A probes resume broadcasting passive BLE advertisements
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+        client = None
+
+    protocol_id = profile["id"] if profile else None
+    default_role = default_sensor_role_for_profile(profile)
+    prompt_example = (
+        str(profile["promptExample"])
+        if profile and profile.get("promptExample")
+        else f"72.5 or {default_role}=72.5,ambient=74.0"
+    )
+    samples: list[dict[str, Any]] = []
+
+    try:
+        for stage_info in BENCH_STAGES:
+            print(f"\n--- Step {stage_info['number']}: {stage_info['title']} ---")
+            for line in stage_info["instructions"]:
+                print(f"  {line}")
+
+            action = input("Press Enter to record, or type skip: ").strip().lower()
+            if action == "skip":
+                print("Skipped this step.")
+                continue
+
+            print("Record Bluetooth data for 8 seconds...")
+            frames = await capture_stage_frames(
+                selected=selected,
+                client=client,
+                gatt_tree=gatt_tree,
+                protocol_id=protocol_id,
+                protocol_class=protocol_class,
+                duration_seconds=8.0,
+            )
+            unique_frames = _deduplicate_frames(frames, limit=4)
+
+            if not unique_frames and stage_info["stage"] == "baseline":
+                # Only fall back to the initial scan advertisement for the room-temp baseline stage
+                for cid, raw_hex in selected["manufacturerData"].items():
+                    fallback_frame: dict[str, Any] = {
+                        "address": selected["address"],
+                        "transport": "ble_mfg",
+                        "companyId": cid,
+                        "rawHex": raw_hex,
+                        "rssi": selected["rssi"],
+                    }
+                    if protocol_id:
+                        fallback_frame["protocol"] = protocol_id
+                    unique_frames.append(fallback_frame)
+                    break
+
+            if not unique_frames:
+                print("No data arrived in this step.")
+                continue
+
+            temp_input = input(
+                f"Type the temperature your probe app shows (example: {prompt_example}): "
+            ).strip()
+            sensors_map, unit = parse_reference_temperatures(temp_input, default_role=default_role)
+            batt_input = input("Type battery percent if shown, or press Enter: ").strip()
+            battery_pct = int(batt_input) if batt_input.isdigit() and 0 <= int(batt_input) <= 100 else dis_info.get("batteryPct")
+
+            stage_samples = build_stage_samples(
+                unique_frames,
+                stage=stage_info["stage"],
+                description=stage_info["title"],
+                sensors_map=sensors_map,
+                unit=unit,
+                battery_pct=battery_pct,
+            )
+            samples.extend(stage_samples)
+            print(f"Saved {len(stage_samples)} data sample(s) for {stage_info['title']}.")
+    finally:
+        if client is not None and client.is_connected:
+            try:
+                await client.disconnect()
+            except Exception:
+                pass
+
+    user_notes = input("\nType optional notes, or press Enter: ").strip()
+    bundle = build_capture_bundle(
+        brand=brand,
+        model=model,
+        protocol_class=protocol_class,
+        sensor_count=sensor_count,
+        single_slot_gatt=(protocol_class in ("B", "C")),
+        samples=samples,
+        gatt_tree=gatt_tree,
+        protocol=protocol_id,
+        fw_rev=dis_info.get("fwRev"),
+        hw_rev=dis_info.get("hwRev"),
+        notes=user_notes,
+        salt=args.salt,
+    )
+
+    out_path = (
+        Path(args.out)
+        if args.out
+        else Path(f"bbq-probe-capture-{slugify(brand)}-{slugify(model)}.json")
+    )
+    out_path.write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
+    print(f"\nSaved scrubbed file: {out_path}")
+    print("Privacy check complete. Real device IDs and personal text do not appear in this file.")
+
+    submit_url = args.submit_url or DEFAULT_SUBMIT_URL
+    confirm = input(f"Send this scrubbed file to {submit_url}? [y/N]: ").strip().lower()
+    if confirm in ("y", "yes"):
+        print("Send scrubbed file...")
+        result = post_capture_bundle(submit_url, bundle)
+        if result.get("ok"):
+            receipt = result.get("receiptCode") or "SAVED"
+            print(f"Upload complete. Receipt code: {receipt}")
+            if result.get("githubIssueUrl"):
+                print(f"Issue link: {result['githubIssueUrl']}")
+        else:
+            print(f"Upload failed: {result.get('error', 'unknown error')}")
+            print(f"Upload {out_path} manually at https://braai.ai/contribute")
+    else:
+        print(f"Upload skipped. Upload {out_path} anytime at https://braai.ai/contribute")
+
+    return 0
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="bbq_scout.py",
+        description="Capture clean BBQ probe Bluetooth data and remove personal details.",
+    )
+    parser.add_argument("--probe", help="Brand or model hint to highlight (example: meater)")
+    parser.add_argument("--out", help="Output JSON file path")
+    parser.add_argument(
+        "--submit-url",
+        default=DEFAULT_SUBMIT_URL,
+        help=f"Upload endpoint URL (default: {DEFAULT_SUBMIT_URL})",
+    )
+    parser.add_argument(
+        "--scan-seconds",
+        type=float,
+        default=10.0,
+        help="Bluetooth scan length in seconds (default: 10)",
+    )
+    parser.add_argument(
+        "--salt",
+        default=DEFAULT_SCRUB_SALT,
+        help="Privacy hash salt (default: open-bbq-protocols-v1)",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+    try:
+        return asyncio.run(run_interactive(args))
+    except KeyboardInterrupt:
+        print("\nYou stopped the tool.")
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
