@@ -51,6 +51,7 @@ export interface AsyncScrubberOptions extends ScrubberOptions {
 export interface ScrubbableFrame {
   protocol?: string;
   address: string;
+  transport?: string;
   companyId?: string;
   rawHex?: string;
   statusHex?: string;
@@ -234,6 +235,65 @@ function isCombustionFrame(frame: ScrubbableFrame): boolean {
   );
 }
 
+function isChefIqFrame(frame: ScrubbableFrame): boolean {
+  const proto = frame.protocol?.toLowerCase();
+  return (
+    proto === 'chefiq' ||
+    proto === 'chef_iq' ||
+    proto === 'cq60' ||
+    proto === 'chefiq_cq60' ||
+    frame.companyId?.toLowerCase() === '05cd'
+  );
+}
+
+function isInkbirdPassiveMfgFrame(frame: ScrubbableFrame): boolean {
+  if (frame.transport !== 'ble_mfg') return false;
+  const proto = frame.protocol?.toLowerCase();
+  if (
+    proto === 'inkbird_ibbq' ||
+    proto === 'inkbird' ||
+    proto === 'ibbq' ||
+    proto === 'ibt-2x' ||
+    proto === 'ibt-4xs' ||
+    proto === 'ibt-6xs'
+  ) {
+    return true;
+  }
+  const name = frame.localName?.toLowerCase();
+  return Boolean(
+    name && (name.startsWith('ibbq') || name.startsWith('xbbq') || name.startsWith('ibt-')),
+  );
+}
+
+function formatCompactHexAsMac(compactHex12: string): string {
+  const upper = compactHex12.toUpperCase();
+  return `${upper.slice(0, 2)}:${upper.slice(2, 4)}:${upper.slice(4, 6)}:${upper.slice(6, 8)}:${upper.slice(8, 10)}:${upper.slice(10, 12)}`;
+}
+
+function scrubEmbeddedMacAtOffset(
+  hex: string,
+  charOffset: number,
+  hashMac: (mac: string) => string,
+): string {
+  const slice = hex.slice(charOffset, charOffset + 12);
+  if (!COMPACT_HEX_MAC_RE.test(slice)) return hex;
+  const hashedCompact = hashMac(formatCompactHexAsMac(slice)).replace(/:/g, '').toLowerCase();
+  return hex.slice(0, charOffset) + hashedCompact + hex.slice(charOffset + 12);
+}
+
+async function scrubEmbeddedMacAtOffsetAsync(
+  hex: string,
+  charOffset: number,
+  hashMac: (mac: string) => Promise<string>,
+): Promise<string> {
+  const slice = hex.slice(charOffset, charOffset + 12);
+  if (!COMPACT_HEX_MAC_RE.test(slice)) return hex;
+  const hashedCompact = (await hashMac(formatCompactHexAsMac(slice)))
+    .replace(/:/g, '')
+    .toLowerCase();
+  return hex.slice(0, charOffset) + hashedCompact + hex.slice(charOffset + 12);
+}
+
 /**
  * Checks whether a MAC address is locally administered (bit 0x02 of first octet set).
  */
@@ -315,6 +375,8 @@ export function scrubSampleWith<
   const scrubbedMac = hashMacAddressWith(origMac, sha256, salt);
   const scrubbedCompact = scrubbedMac.replace(/:/g, '').toLowerCase();
   const combustion = isCombustionFrame(sample.frame);
+  const chefiq = isChefIqFrame(sample.frame);
+  const inkbirdPassive = isInkbirdPassiveMfgFrame(sample.frame);
 
   const replaceEmbeddedIdentifiers = (
     hex: string | undefined,
@@ -322,6 +384,12 @@ export function scrubSampleWith<
   ): string | undefined => {
     if (!hex) return undefined;
     let out = hex.toLowerCase();
+    // Protocol-aware MAC anonymization (works even when frame.address is a macOS CoreBluetooth UUID)
+    if (chefiq && out.length >= 16 && out.startsWith('03')) {
+      out = scrubEmbeddedMacAtOffset(out, 4, (m) => hashMacAddressWith(m, sha256, salt));
+    } else if (isPrimaryRaw && inkbirdPassive && out.length >= 24) {
+      out = scrubEmbeddedMacAtOffset(out, 4, (m) => hashMacAddressWith(m, sha256, salt));
+    }
     if (COMPACT_HEX_MAC_RE.test(origCompact) && out.includes(origCompact)) {
       out = out.split(origCompact).join(scrubbedCompact);
     }
@@ -513,6 +581,8 @@ export async function scrubSampleAsync<
   const scrubbedMac = await hashMacAddressAsync(origMac, options);
   const scrubbedCompact = scrubbedMac.replace(/:/g, '').toLowerCase();
   const combustion = isCombustionFrame(sample.frame);
+  const chefiq = isChefIqFrame(sample.frame);
+  const inkbirdPassive = isInkbirdPassiveMfgFrame(sample.frame);
 
   const replaceEmbeddedIdentifiers = async (
     hex: string | undefined,
@@ -520,6 +590,12 @@ export async function scrubSampleAsync<
   ): Promise<string | undefined> => {
     if (!hex) return undefined;
     let out = hex.toLowerCase();
+    // Protocol-aware MAC anonymization (works even when frame.address is a macOS CoreBluetooth UUID)
+    if (chefiq && out.length >= 16 && out.startsWith('03')) {
+      out = await scrubEmbeddedMacAtOffsetAsync(out, 4, (m) => hashMacAddressAsync(m, options));
+    } else if (isPrimaryRaw && inkbirdPassive && out.length >= 24) {
+      out = await scrubEmbeddedMacAtOffsetAsync(out, 4, (m) => hashMacAddressAsync(m, options));
+    }
     if (COMPACT_HEX_MAC_RE.test(origCompact) && out.includes(origCompact)) {
       out = out.split(origCompact).join(scrubbedCompact);
     }

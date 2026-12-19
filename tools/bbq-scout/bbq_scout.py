@@ -309,6 +309,19 @@ def _is_already_anon_serial_hex(hex_str: str) -> bool:
     return bool(EXACT_ANON_SERIAL_RE.match(ascii_val))
 
 
+def _format_compact_hex_as_mac(compact_hex: str) -> str:
+    upper = compact_hex.upper()
+    return ":".join(upper[i : i + 2] for i in range(0, 12, 2))
+
+
+def _scrub_embedded_mac_at_offset(hex_str: str, char_offset: int, salt: str) -> str:
+    mac_slice = hex_str[char_offset : char_offset + 12]
+    if not COMPACT_HEX_MAC_RE.match(mac_slice):
+        return hex_str
+    hashed_compact = hash_mac_address(_format_compact_hex_as_mac(mac_slice), salt).replace(":", "").lower()
+    return hex_str[:char_offset] + hashed_compact + hex_str[char_offset + 12 :]
+
+
 def scrub_sample(sample: dict[str, Any], salt: str = DEFAULT_SCRUB_SALT) -> dict[str, Any]:
     """Scrub a single Golden Capture Bundle sample with exact TypeScript scrubber parity."""
     cloned = copy.deepcopy(sample)
@@ -318,15 +331,25 @@ def scrub_sample(sample: dict[str, Any], salt: str = DEFAULT_SCRUB_SALT) -> dict
     scrubbed_mac = hash_mac_address(orig_mac, salt)
     scrubbed_compact = scrubbed_mac.replace(":", "").lower()
 
-    is_combustion = (
-        str(frame.get("protocol", "")).lower() == "combustion"
-        or str(frame.get("companyId", "")).lower() == "09c7"
+    proto = str(frame.get("protocol", "")).lower()
+    company_id = str(frame.get("companyId", "")).lower()
+    local_name_lower = str(frame.get("localName", "")).lower()
+    is_combustion = proto == "combustion" or company_id == "09c7"
+    is_chefiq = proto in ("chefiq", "chef_iq", "cq60", "chefiq_cq60") or company_id == "05cd"
+    is_inkbird_passive = frame.get("transport") == "ble_mfg" and (
+        proto in ("inkbird_ibbq", "inkbird", "ibbq", "ibt-2x", "ibt-4xs", "ibt-6xs")
+        or local_name_lower.startswith(("ibbq", "xbbq", "ibt-"))
     )
 
     def replace_embedded(hex_val: str | None, is_primary_raw: bool) -> str | None:
         if not hex_val:
             return None
         out = hex_val.lower()
+        # Protocol-aware MAC anonymization (works even when frame.address is a macOS CoreBluetooth UUID)
+        if is_chefiq and len(out) >= 16 and out.startswith("03"):
+            out = _scrub_embedded_mac_at_offset(out, 4, salt)
+        elif is_primary_raw and is_inkbird_passive and len(out) >= 24:
+            out = _scrub_embedded_mac_at_offset(out, 4, salt)
         if COMPACT_HEX_MAC_RE.match(orig_compact) and orig_compact in out:
             out = out.replace(orig_compact, scrubbed_compact)
         if is_primary_raw and is_combustion:

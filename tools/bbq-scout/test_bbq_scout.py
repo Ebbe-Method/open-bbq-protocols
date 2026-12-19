@@ -110,6 +110,70 @@ class TestBbqScoutScrubber(unittest.TestCase):
         self.assertNotIn("dad@example.com", scrubbed["description"])
         self.assertNotIn("00:1A:2B:3C:4D:5E", scrubbed["frame"]["localName"])
 
+    def test_scrubs_chefiq_and_inkbird_embedded_macs_with_macos_uuid_address(self) -> None:
+        macos_uuid = "12345678-1234-1234-1234-1234567890AB"
+        expected_compact = (
+            bbq_scout.hash_mac_address("00:1A:2B:3C:4D:5E", "test-salt").replace(":", "").lower()
+        )
+
+        # Standalone Chef iQ 0x03 status record
+        standalone = bbq_scout.scrub_sample(
+            {
+                "timestamp": "2026-12-19T12:00:00Z",
+                "stage": "baseline",
+                "frame": {
+                    "protocol": "chefiq",
+                    "address": macos_uuid,
+                    "transport": "ble_mfg",
+                    "companyId": "05cd",
+                    "rawHex": "0350001a2b3c4d5e520100",
+                },
+                "expected": {"batteryPct": 82},
+            },
+            "test-salt",
+        )
+        self.assertNotIn("001a2b3c4d5e", standalone["frame"]["rawHex"])
+        self.assertEqual(standalone["frame"]["rawHex"], f"0350{expected_compact}520100")
+
+        # Companion Chef iQ statusHex attached to 0x01 temperature frame
+        companion = bbq_scout.scrub_sample(
+            {
+                "timestamp": "2026-12-19T12:00:00Z",
+                "stage": "baseline",
+                "frame": {
+                    "protocol": "chefiq",
+                    "address": macos_uuid,
+                    "transport": "ble_mfg",
+                    "companyId": "05cd",
+                    "rawHex": "0150ed00e200e200e300e400e400ed003916",
+                    "statusHex": "0350001a2b3c4d5e520100",
+                },
+                "expected": {"batteryPct": 82},
+            },
+            "test-salt",
+        )
+        self.assertNotIn("001a2b3c4d5e", companion["frame"]["statusHex"])
+        self.assertEqual(companion["frame"]["statusHex"], f"0350{expected_compact}520100")
+
+        # Inkbird passive ble_mfg 8-byte preamble+MAC header
+        inkbird = bbq_scout.scrub_sample(
+            {
+                "timestamp": "2026-12-19T12:00:00Z",
+                "stage": "baseline",
+                "frame": {
+                    "protocol": "inkbird_ibbq",
+                    "address": macos_uuid,
+                    "transport": "ble_mfg",
+                    "localName": "iBBQ",
+                    "rawHex": "0000001a2b3c4d5e6c02bf04f6fff6ff",
+                },
+                "expected": {},
+            },
+            "test-salt",
+        )
+        self.assertNotIn("001a2b3c4d5e", inkbird["frame"]["rawHex"])
+        self.assertEqual(inkbird["frame"]["rawHex"], f"0000{expected_compact}6c02bf04f6fff6ff")
+
     def test_byte_for_byte_parity_with_typescript_scrubber(self) -> None:
         """Cross-check Python scrubber outputs directly against compiled @open-bbq/protocols."""
         dist_index = REPO_ROOT / "packages" / "protocols" / "dist" / "index.js"
@@ -157,6 +221,18 @@ const gattTree = {{
   }}],
 }};
 const metadata = {{ notes: 'Host 10.0.0.5 ssid=MyWifi wifi_password=secret Bearer abc123' }};
+const chefiqMacos = {{
+  timestamp: '2026-12-19T12:00:00Z',
+  stage: 'baseline',
+  frame: {{
+    protocol: 'chefiq',
+    address: '12345678-1234-1234-1234-1234567890AB',
+    transport: 'ble_mfg',
+    companyId: '05cd',
+    rawHex: '0350001a2b3c4d5e520100',
+  }},
+  expected: {{ batteryPct: 82 }},
+}};
 
 const out = {{
   mac: await hashMacAddressAsync('00:1A:2B:3C:4D:5E', {{ salt }}),
@@ -165,6 +241,7 @@ const out = {{
   combWithPrefix: await scrubCombustionSerialAsync('c70901deadbeef480369480da92135b806d7301b0000', {{ salt }}),
   text: await scrubTextAsync('dad@example.com 192.168.0.5 ssid=Net psk="pw" Bearer xyz MAC 00:1A:2B:3C:4D:5E', {{ salt }}),
   sample: await scrubSampleAsync(sample, {{ salt }}),
+  chefiqMacos: await scrubSampleAsync(chefiqMacos, {{ salt }}),
   gattTree: await scrubGattTreeAsync(gattTree, {{ salt }}),
   metadata: await scrubMetadataAsync(metadata, {{ salt }}),
 }};
@@ -244,6 +321,23 @@ console.log(JSON.stringify(out));
             salt,
         )
         self.assertEqual(py_meta, ts_out["metadata"])
+
+        py_chefiq_macos = bbq_scout.scrub_sample(
+            {
+                "timestamp": "2026-12-19T12:00:00Z",
+                "stage": "baseline",
+                "frame": {
+                    "protocol": "chefiq",
+                    "address": "12345678-1234-1234-1234-1234567890AB",
+                    "transport": "ble_mfg",
+                    "companyId": "05cd",
+                    "rawHex": "0350001a2b3c4d5e520100",
+                },
+                "expected": {"batteryPct": 82},
+            },
+            salt,
+        )
+        self.assertEqual(py_chefiq_macos, ts_out["chefiqMacos"])
 
 
 class TestBbqScoutBundleAndHelpers(unittest.TestCase):

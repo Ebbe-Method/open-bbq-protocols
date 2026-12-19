@@ -165,6 +165,66 @@ describe('@open-bbq/protocols runtime-agnostic privacy scrubber', () => {
     expect(syncTree.services[0]?.characteristics[0]?.sampleValueHex).not.toBe('534e2d313233343536');
     expect(syncTree.services[0]?.characteristics[1]?.sampleValueHex).toBe('76312e30');
   });
+
+  it('scrubs embedded Chef iQ 0x03 and Inkbird ble_mfg MAC bytes even when frame.address is a macOS UUID', async () => {
+    const macosUuid = '12345678-1234-1234-1234-1234567890AB';
+    const expectedHashedCompact = syncScrubber
+      .hashMacAddress('00:1A:2B:3C:4D:5E', 'parity-salt')
+      .replace(/:/g, '')
+      .toLowerCase();
+
+    const chefiqStandalone = {
+      timestamp: '2026-12-19T12:00:00Z',
+      stage: 'baseline',
+      frame: {
+        protocol: 'chefiq',
+        address: macosUuid,
+        transport: 'ble_mfg',
+        companyId: '05cd',
+        rawHex: '0350001a2b3c4d5e520100',
+      },
+      expected: { batteryPct: 82 },
+    };
+    const syncChefStandalone = syncScrubber.scrubSample(chefiqStandalone, { salt: 'parity-salt' });
+    const asyncChefStandalone = await scrubSampleAsync(chefiqStandalone, { salt: 'parity-salt' });
+    expect(syncChefStandalone).toEqual(asyncChefStandalone);
+    expect(syncChefStandalone.frame.rawHex).toBe(`0350${expectedHashedCompact}520100`);
+
+    const chefiqCompanion = {
+      timestamp: '2026-12-19T12:00:00Z',
+      stage: 'baseline',
+      frame: {
+        protocol: 'chefiq',
+        address: macosUuid,
+        transport: 'ble_mfg',
+        companyId: '05cd',
+        rawHex: '0150ed00e200e200e300e400e400ed003916',
+        statusHex: '0350001a2b3c4d5e520100',
+      },
+      expected: { batteryPct: 82 },
+    };
+    const syncChefCompanion = syncScrubber.scrubSample(chefiqCompanion, { salt: 'parity-salt' });
+    const asyncChefCompanion = await scrubSampleAsync(chefiqCompanion, { salt: 'parity-salt' });
+    expect(syncChefCompanion).toEqual(asyncChefCompanion);
+    expect(syncChefCompanion.frame.statusHex).toBe(`0350${expectedHashedCompact}520100`);
+
+    const inkbirdPassive = {
+      timestamp: '2026-12-19T12:00:00Z',
+      stage: 'baseline',
+      frame: {
+        protocol: 'inkbird_ibbq',
+        address: macosUuid,
+        transport: 'ble_mfg',
+        localName: 'iBBQ',
+        rawHex: '0000001a2b3c4d5e6c02bf04f6fff6ff',
+      },
+      expected: {},
+    };
+    const syncInkbird = syncScrubber.scrubSample(inkbirdPassive, { salt: 'parity-salt' });
+    const asyncInkbird = await scrubSampleAsync(inkbirdPassive, { salt: 'parity-salt' });
+    expect(syncInkbird).toEqual(asyncInkbird);
+    expect(syncInkbird.frame.rawHex).toBe(`0000${expectedHashedCompact}6c02bf04f6fff6ff`);
+  });
 });
 
 describe('@open-bbq/protocols KNOWN_BLE_DISCOVERY_PROFILES', () => {
