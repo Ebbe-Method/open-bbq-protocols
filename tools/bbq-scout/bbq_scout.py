@@ -36,6 +36,11 @@ BLE_DIS_FIRMWARE_CHAR_UUID = "00002a26-0000-1000-8000-00805f9b34fb"
 BLE_DIS_HARDWARE_CHAR_UUID = "00002a27-0000-1000-8000-00805f9b34fb"
 BLE_DIS_MANUFACTURER_CHAR_UUID = "00002a29-0000-1000-8000-00805f9b34fb"
 BLE_BATTERY_LEVEL_CHAR_UUID = "00002a19-0000-1000-8000-00805f9b34fb"
+MEATER_BATTERY_CHAR_UUID = "2adb4877-68d8-4884-bd3c-d83853bf27b8"
+
+BATTERY_ONLY_CHAR_UUIDS = frozenset((MEATER_BATTERY_CHAR_UUID, BLE_BATTERY_LEVEL_CHAR_UUID))
+PROTOCOLS_EMBEDDING_BATTERY = frozenset(("thermopro_tp938", "govee_h5055", "combustion"))
+COMPANY_IDS_EMBEDDING_BATTERY = frozenset(("ec88", "88ec", "0301", "09c7"))
 
 KNOWN_BLE_PROFILES: tuple[dict[str, Any], ...] = (
     {
@@ -43,6 +48,8 @@ KNOWN_BLE_PROFILES: tuple[dict[str, Any], ...] = (
         "brand": "Chef iQ",
         "models": ("CQ60", "CQ60-4C-HUB"),
         "protocolClass": "A",
+        "defaultSensorRole": "tip",
+        "promptExample": "72.5 or tip=72.5,ambient=74.0",
         "companyIds": ("05cd",),
         "serviceUuids": ("048a00ff-cd06-4d57-a048-ccd5cb9f8f43",),
         "characteristicUuids": ("048af000-cd06-4d57-a048-ccd5cb9f8f43",),
@@ -53,6 +60,8 @@ KNOWN_BLE_PROFILES: tuple[dict[str, Any], ...] = (
         "brand": "MEATER",
         "models": ("MEATER", "MEATER+", "MEATER 2 Plus", "MEATER Pro"),
         "protocolClass": "B",
+        "defaultSensorRole": "tip",
+        "promptExample": "72.5 or tip=72.5,ambient=74.0",
         "companyIds": (),
         "serviceUuids": (
             "a75cc7fc-c956-488f-ac2a-2dbc08b63a04",
@@ -60,7 +69,7 @@ KNOWN_BLE_PROFILES: tuple[dict[str, Any], ...] = (
         ),
         "characteristicUuids": (
             "7edda774-045e-4bbf-909b-45d1991a2876",
-            "2adb4877-68d8-4884-bd3c-d83853bf27b8",
+            MEATER_BATTERY_CHAR_UUID,
         ),
         "localNamePrefixes": ("MEATER",),
     },
@@ -69,6 +78,8 @@ KNOWN_BLE_PROFILES: tuple[dict[str, Any], ...] = (
         "brand": "ThermoPro",
         "models": ("TP938", "TP920W"),
         "protocolClass": "B",
+        "defaultSensorRole": "grill",
+        "promptExample": "72.5 or grill=72.5",
         "companyIds": (),
         "serviceUuids": ("1086fff0-3343-4817-8bb2-b32206336ce8",),
         "characteristicUuids": (
@@ -82,6 +93,8 @@ KNOWN_BLE_PROFILES: tuple[dict[str, Any], ...] = (
         "brand": "Govee",
         "models": ("H5055",),
         "protocolClass": "A",
+        "defaultSensorRole": "probe1",
+        "promptExample": "72.5 or probe1=72.5,probe2=74.0",
         "companyIds": ("ec88", "88ec", "0301"),
         "serviceUuids": ("00005550-0000-1000-8000-00805f9b34fb",),
         "characteristicUuids": (),
@@ -92,6 +105,8 @@ KNOWN_BLE_PROFILES: tuple[dict[str, Any], ...] = (
         "brand": "Inkbird",
         "models": ("IBT-2X", "IBT-4XS", "IBT-6XS"),
         "protocolClass": "B",
+        "defaultSensorRole": "probe1",
+        "promptExample": "72.5 or probe1=72.5,probe2=74.0",
         "companyIds": (),
         "serviceUuids": ("0000fff0-0000-1000-8000-00805f9b34fb",),
         "characteristicUuids": (
@@ -106,6 +121,8 @@ KNOWN_BLE_PROFILES: tuple[dict[str, Any], ...] = (
         "brand": "Combustion Inc.",
         "models": ("Predictive Thermometer", "Predictive Thermometer Gen 2"),
         "protocolClass": "A",
+        "defaultSensorRole": "tip",
+        "promptExample": "72.5 or tip=72.5,ambient=74.0",
         "companyIds": ("09c7",),
         "serviceUuids": (),
         "characteristicUuids": (),
@@ -408,11 +425,20 @@ def match_known_profile(
     return None
 
 
-def parse_reference_temperatures(raw_input: str) -> tuple[dict[str, float], str]:
+def default_sensor_role_for_profile(profile: dict[str, Any] | None) -> str:
+    """Return the primary sensor role expected by the matched protocol decoder."""
+    if profile and isinstance(profile.get("defaultSensorRole"), str):
+        return str(profile["defaultSensorRole"])
+    return "tip"
+
+
+def parse_reference_temperatures(
+    raw_input: str, default_role: str = "tip"
+) -> tuple[dict[str, float], str]:
     """Parse plain user temperature entry into expected sensor map and unit.
 
-    Accepts either a single number (e.g. '72.5' or '22.5 C') or role=temp pairs
-    (e.g. 'tip=72.5, ambient=74.0').
+    Accepts either a single number (e.g. '72.5' or '22.5 C') mapped to `default_role`
+    or role=temp pairs (e.g. 'tip=72.5, ambient=74.0' or 'probe1=72.5, probe2=74.0').
     """
     cleaned = raw_input.strip()
     if not cleaned:
@@ -426,7 +452,8 @@ def parse_reference_temperatures(raw_input: str) -> tuple[dict[str, float], str]
     if "=" not in cleaned_no_unit:
         try:
             value = float(cleaned_no_unit)
-            return {"tip": round(value, 1)}, unit
+            role_key = default_role.strip().lower() or "tip"
+            return {role_key: round(value, 1)}, unit
         except ValueError:
             return {}, unit
 
@@ -442,6 +469,125 @@ def parse_reference_temperatures(raw_input: str) -> tuple[dict[str, float], str]
         except ValueError:
             continue
     return sensors, unit
+
+
+def is_battery_or_status_only_frame(frame: dict[str, Any]) -> bool:
+    """Return True if a captured frame carries only battery/status telemetry (no sensor temps)."""
+    source_id = str(frame.get("sourceId", "")).strip().lower()
+    if source_id in BATTERY_ONLY_CHAR_UUIDS:
+        return True
+    protocol = str(frame.get("protocol", "")).strip().lower()
+    company_id = str(frame.get("companyId", "")).strip().lower()
+    raw_hex = str(frame.get("rawHex", "")).strip().lower()
+    if (
+        frame.get("transport") == "ble_mfg"
+        and (protocol == "chefiq" or company_id == "05cd")
+        and raw_hex.startswith("03")
+    ):
+        return True
+    return False
+
+
+def _frame_embeds_battery(frame: dict[str, Any]) -> bool:
+    if frame.get("statusHex") or frame.get("battery") is not None:
+        return True
+    protocol = str(frame.get("protocol", "")).strip().lower()
+    company_id = str(frame.get("companyId", "")).strip().lower()
+    return protocol in PROTOCOLS_EMBEDDING_BATTERY or company_id in COMPANY_IDS_EMBEDDING_BATTERY
+
+
+def _matching_companion_status_hex(
+    telemetry_frame: dict[str, Any], status_frames: list[dict[str, Any]]
+) -> tuple[str | None, int | None]:
+    """Find a companion statusHex (MEATER battery char or Chef iQ 0x03 record) to merge."""
+    protocol = str(telemetry_frame.get("protocol", "")).strip().lower()
+    company_id = str(telemetry_frame.get("companyId", "")).strip().lower()
+
+    for idx, sf in enumerate(status_frames):
+        sf_source = str(sf.get("sourceId", "")).strip().lower()
+        sf_raw = str(sf.get("rawHex", "")).strip().lower()
+        if not sf_raw:
+            continue
+        if sf_source == MEATER_BATTERY_CHAR_UUID and (
+            protocol in ("meater", "meater2")
+            or str(telemetry_frame.get("sourceId", "")).strip().lower()
+            == "7edda774-045e-4bbf-909b-45d1991a2876"
+        ):
+            return sf_raw, idx
+        if (
+            sf.get("transport") == "ble_mfg"
+            and sf_raw.startswith("03")
+            and (protocol == "chefiq" or company_id == "05cd")
+        ):
+            return sf_raw, idx
+    return None, None
+
+
+def build_stage_samples(
+    frames: list[dict[str, Any]],
+    *,
+    stage: str,
+    description: str,
+    sensors_map: dict[str, float],
+    unit: str = "F",
+    battery_pct: int | None = None,
+    timestamp: str | None = None,
+) -> list[dict[str, Any]]:
+    """Build stage samples, merging companion status frames and assigning valid expectations per frame."""
+    now_iso = timestamp or utc_now_iso()
+    telemetry_frames: list[dict[str, Any]] = []
+    status_frames: list[dict[str, Any]] = []
+
+    for frame in frames:
+        if is_battery_or_status_only_frame(frame):
+            status_frames.append(copy.deepcopy(frame))
+        else:
+            telemetry_frames.append(copy.deepcopy(frame))
+
+    samples: list[dict[str, Any]] = []
+    merged_status_indices: set[int] = set()
+
+    for frame in telemetry_frames:
+        companion_hex, merged_idx = _matching_companion_status_hex(frame, status_frames)
+        if companion_hex and merged_idx is not None and not frame.get("statusHex"):
+            frame["statusHex"] = companion_hex
+            merged_status_indices.add(merged_idx)
+
+        expected: dict[str, Any] = {}
+        if sensors_map:
+            expected["sensors"] = dict(sensors_map)
+            if unit == "C":
+                expected["unit"] = "C"
+        if battery_pct is not None and _frame_embeds_battery(frame):
+            expected["batteryPct"] = battery_pct
+
+        samples.append(
+            {
+                "timestamp": now_iso,
+                "stage": stage,
+                "description": description,
+                "frame": frame,
+                "expected": expected,
+            }
+        )
+
+    for idx, sf in enumerate(status_frames):
+        if idx in merged_status_indices:
+            continue
+        expected_status: dict[str, Any] = {}
+        if battery_pct is not None:
+            expected_status["batteryPct"] = battery_pct
+        samples.append(
+            {
+                "timestamp": now_iso,
+                "stage": stage,
+                "description": f"{description} (battery/status)",
+                "frame": sf,
+                "expected": expected_status,
+            }
+        )
+
+    return samples
 
 
 def build_capture_bundle(
@@ -679,16 +825,25 @@ async def capture_stage_frames(
     client: Any | None,
     gatt_tree: dict[str, Any] | None,
     protocol_id: str | None,
+    protocol_class: str = "B",
     duration_seconds: float = 8.0,
 ) -> list[dict[str, Any]]:
-    """Capture notify/read GATT frames when connected, or passive BLE advertisements."""
+    """Capture notify/read GATT frames for Class B/C probes, or passive BLE ads for Class A probes."""
     captured: list[dict[str, Any]] = []
     address = selected["address"]
     local_name = None if selected["name"] == "(No Name)" else selected["name"]
 
-    if client is not None and client.is_connected and gatt_tree is not None:
+    use_gatt = (
+        protocol_class != "A"
+        and client is not None
+        and client.is_connected
+        and gatt_tree is not None
+    )
+
+    if use_gatt:
         subscribed: list[str] = []
         readable_chars: list[tuple[str, str]] = []
+        notified_chars: set[str] = set()
 
         for svc in gatt_tree.get("services", []):
             svc_uuid = svc["uuid"]
@@ -700,6 +855,7 @@ async def capture_stage_frames(
                 if "notify" in props or "indicate" in props:
                     def _make_handler(s_uuid: str, c_uuid: str) -> Any:
                         def _cb(_sender: Any, data: bytearray) -> None:
+                            notified_chars.add(c_uuid)
                             frame: dict[str, Any] = {
                                 "address": address,
                                 "transport": "gatt_notify",
@@ -731,28 +887,31 @@ async def capture_stage_frames(
             except Exception:
                 pass
 
-        if not captured:
-            for svc_uuid, ch_uuid in readable_chars:
-                try:
-                    raw = bytes(await client.read_gatt_char(ch_uuid))
-                    if raw:
-                        frame = {
-                            "address": address,
-                            "transport": "gatt_read",
-                            "serviceUuid": svc_uuid,
-                            "sourceId": ch_uuid,
-                            "rawHex": raw.hex(),
-                        }
-                        if protocol_id:
-                            frame["protocol"] = protocol_id
-                        if local_name:
-                            frame["localName"] = local_name
-                        captured.append(frame)
-                except Exception:
-                    pass
-        return captured
+        for svc_uuid, ch_uuid in readable_chars:
+            if ch_uuid in notified_chars:
+                continue
+            try:
+                raw = bytes(await client.read_gatt_char(ch_uuid))
+                if raw:
+                    frame = {
+                        "address": address,
+                        "transport": "gatt_read",
+                        "serviceUuid": svc_uuid,
+                        "sourceId": ch_uuid,
+                        "rawHex": raw.hex(),
+                    }
+                    if protocol_id:
+                        frame["protocol"] = protocol_id
+                    if local_name:
+                        frame["localName"] = local_name
+                    captured.append(frame)
+            except Exception:
+                pass
 
-    # Passive BLE advertisement capture fallback (Class A probes)
+        if any(not is_battery_or_status_only_frame(f) for f in captured):
+            return captured
+
+    # Passive BLE advertisement capture for Class A probes (and GATT devices that yielded no telemetry)
     _, BleakScanner = _import_bleak()
     target_addr = address.lower()
 
@@ -869,7 +1028,21 @@ async def run_interactive(args: argparse.Namespace) -> int:
     if profile and profile.get("protocolClass") in ("A", "B", "C"):
         protocol_class = profile["protocolClass"]
 
+    if protocol_class == "A" and client is not None and client.is_connected:
+        # Disconnect GATT so Class A probes resume broadcasting passive BLE advertisements
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+        client = None
+
     protocol_id = profile["id"] if profile else None
+    default_role = default_sensor_role_for_profile(profile)
+    prompt_example = (
+        str(profile["promptExample"])
+        if profile and profile.get("promptExample")
+        else f"72.5 or {default_role}=72.5,ambient=74.0"
+    )
     samples: list[dict[str, Any]] = []
 
     try:
@@ -889,22 +1062,24 @@ async def run_interactive(args: argparse.Namespace) -> int:
                 client=client,
                 gatt_tree=gatt_tree,
                 protocol_id=protocol_id,
+                protocol_class=protocol_class,
                 duration_seconds=8.0,
             )
-            unique_frames = _deduplicate_frames(frames, limit=3)
+            unique_frames = _deduplicate_frames(frames, limit=4)
 
             if not unique_frames and stage_info["stage"] == "baseline":
                 # Only fall back to the initial scan advertisement for the room-temp baseline stage
                 for cid, raw_hex in selected["manufacturerData"].items():
-                    unique_frames.append(
-                        {
-                            "address": selected["address"],
-                            "transport": "ble_mfg",
-                            "companyId": cid,
-                            "rawHex": raw_hex,
-                            "rssi": selected["rssi"],
-                        }
-                    )
+                    fallback_frame: dict[str, Any] = {
+                        "address": selected["address"],
+                        "transport": "ble_mfg",
+                        "companyId": cid,
+                        "rawHex": raw_hex,
+                        "rssi": selected["rssi"],
+                    }
+                    if protocol_id:
+                        fallback_frame["protocol"] = protocol_id
+                    unique_frames.append(fallback_frame)
                     break
 
             if not unique_frames:
@@ -912,32 +1087,22 @@ async def run_interactive(args: argparse.Namespace) -> int:
                 continue
 
             temp_input = input(
-                "Type the temperature your probe app shows (example: 72.5 or tip=72.5,ambient=74.0): "
+                f"Type the temperature your probe app shows (example: {prompt_example}): "
             ).strip()
-            sensors_map, unit = parse_reference_temperatures(temp_input)
+            sensors_map, unit = parse_reference_temperatures(temp_input, default_role=default_role)
             batt_input = input("Type battery percent if shown, or press Enter: ").strip()
             battery_pct = int(batt_input) if batt_input.isdigit() and 0 <= int(batt_input) <= 100 else dis_info.get("batteryPct")
 
-            expected: dict[str, Any] = {}
-            if sensors_map:
-                expected["sensors"] = sensors_map
-                if unit == "C":
-                    expected["unit"] = "C"
-            if battery_pct is not None:
-                expected["batteryPct"] = battery_pct
-
-            now_iso = utc_now_iso()
-            for frame in unique_frames:
-                samples.append(
-                    {
-                        "timestamp": now_iso,
-                        "stage": stage_info["stage"],
-                        "description": stage_info["title"],
-                        "frame": frame,
-                        "expected": expected,
-                    }
-                )
-            print(f"Saved {len(unique_frames)} data frame(s) for {stage_info['title']}.")
+            stage_samples = build_stage_samples(
+                unique_frames,
+                stage=stage_info["stage"],
+                description=stage_info["title"],
+                sensors_map=sensors_map,
+                unit=unit,
+                battery_pct=battery_pct,
+            )
+            samples.extend(stage_samples)
+            print(f"Saved {len(stage_samples)} data sample(s) for {stage_info['title']}.")
     finally:
         if client is not None and client.is_connected:
             try:

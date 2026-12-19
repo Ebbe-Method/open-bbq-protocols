@@ -8,12 +8,15 @@ Verifies:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 SCOUT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCOUT_DIR.parents[1]
@@ -324,9 +327,247 @@ class TestBbqScoutBundleAndHelpers(unittest.TestCase):
         self.assertEqual(sensors, {"tip": 72.5})
         self.assertEqual(unit, "F")
 
+        # Profile-aware default sensor role mapping
+        govee_profile = bbq_scout.match_known_profile(company_ids=["ec88"])
+        inkbird_profile = bbq_scout.match_known_profile(local_name="iBBQ")
+        thermopro_profile = bbq_scout.match_known_profile(local_name="TP938-1")
+        meater_profile = bbq_scout.match_known_profile(local_name="MEATER")
+
+        self.assertEqual(
+            bbq_scout.parse_reference_temperatures(
+                "72.5", default_role=bbq_scout.default_sensor_role_for_profile(govee_profile)
+            ),
+            ({"probe1": 72.5}, "F"),
+        )
+        self.assertEqual(
+            bbq_scout.parse_reference_temperatures(
+                "72.5", default_role=bbq_scout.default_sensor_role_for_profile(inkbird_profile)
+            ),
+            ({"probe1": 72.5}, "F"),
+        )
+        self.assertEqual(
+            bbq_scout.parse_reference_temperatures(
+                "225.0", default_role=bbq_scout.default_sensor_role_for_profile(thermopro_profile)
+            ),
+            ({"grill": 225.0}, "F"),
+        )
+        self.assertEqual(
+            bbq_scout.parse_reference_temperatures(
+                "71.6", default_role=bbq_scout.default_sensor_role_for_profile(meater_profile)
+            ),
+            ({"tip": 71.6}, "F"),
+        )
+
         sensors_c, unit_c = bbq_scout.parse_reference_temperatures("tip=22.4, ambient=23.1 C")
         self.assertEqual(sensors_c, {"tip": 22.4, "ambient": 23.1})
         self.assertEqual(unit_c, "C")
+
+    def test_build_stage_samples_merges_companion_status_and_scopes_expectations(self) -> None:
+        # 1. MEATER temp + MEATER battery char -> merged into one sample with statusHex + sensors + batteryPct
+        meater_samples = bbq_scout.build_stage_samples(
+            [
+                {
+                    "protocol": "meater",
+                    "address": "00:1A:2B:3C:4D:5E",
+                    "transport": "gatt_notify",
+                    "serviceUuid": "a75cc7fc-c956-488f-ac2a-2dbc08b63a04",
+                    "sourceId": "7edda774-045e-4bbf-909b-45d1991a2876",
+                    "rawHex": "5801320030000000",
+                },
+                {
+                    "protocol": "meater",
+                    "address": "00:1A:2B:3C:4D:5E",
+                    "transport": "gatt_read",
+                    "serviceUuid": "a75cc7fc-c956-488f-ac2a-2dbc08b63a04",
+                    "sourceId": bbq_scout.MEATER_BATTERY_CHAR_UUID,
+                    "rawHex": "0900",
+                },
+            ],
+            stage="baseline",
+            description="Room Temperature Test",
+            sensors_map={"tip": 71.6, "ambient": 73.0},
+            battery_pct=90,
+            timestamp="2026-12-19T12:00:00Z",
+        )
+        self.assertEqual(len(meater_samples), 1)
+        self.assertEqual(meater_samples[0]["frame"]["statusHex"], "0900")
+        self.assertEqual(
+            meater_samples[0]["expected"],
+            {"sensors": {"tip": 71.6, "ambient": 73.0}, "batteryPct": 90},
+        )
+
+        # 2. Separate temp char + standard BLE 0x2A19 battery char -> scoped expectations
+        split_samples = bbq_scout.build_stage_samples(
+            [
+                {
+                    "protocol": "inkbird_ibbq",
+                    "address": "00:1A:2B:3C:4D:5E",
+                    "transport": "gatt_notify",
+                    "serviceUuid": "0000fff0-0000-1000-8000-00805f9b34fb",
+                    "sourceId": "0000fff4-0000-1000-8000-00805f9b34fb",
+                    "rawHex": "e200f6ff",
+                },
+                {
+                    "protocol": "inkbird_ibbq",
+                    "address": "00:1A:2B:3C:4D:5E",
+                    "transport": "gatt_read",
+                    "serviceUuid": bbq_scout.BLE_BATTERY_SERVICE_UUID,
+                    "sourceId": bbq_scout.BLE_BATTERY_LEVEL_CHAR_UUID,
+                    "rawHex": "5a",
+                },
+            ],
+            stage="baseline",
+            description="Room Temperature Test",
+            sensors_map={"probe1": 72.7},
+            battery_pct=90,
+            timestamp="2026-12-19T12:00:00Z",
+        )
+        self.assertEqual(len(split_samples), 2)
+        self.assertEqual(split_samples[0]["expected"], {"sensors": {"probe1": 72.7}})
+        self.assertEqual(split_samples[1]["expected"], {"batteryPct": 90})
+
+        # 3. Chef iQ 0x01 temp + 0x03 status -> merged statusHex
+        chefiq_samples = bbq_scout.build_stage_samples(
+            [
+                {
+                    "protocol": "chefiq",
+                    "address": "00:1A:2B:3C:4D:5E",
+                    "transport": "ble_mfg",
+                    "companyId": "05cd",
+                    "rawHex": "0150ed00e200e200e300e400e400ed003916",
+                },
+                {
+                    "protocol": "chefiq",
+                    "address": "00:1A:2B:3C:4D:5E",
+                    "transport": "ble_mfg",
+                    "companyId": "05cd",
+                    "rawHex": "0350001a2b3c4d5e520100",
+                },
+            ],
+            stage="baseline",
+            description="Room Temperature Test",
+            sensors_map={"tip": 72.7},
+            battery_pct=82,
+            timestamp="2026-12-19T12:00:00Z",
+        )
+        self.assertEqual(len(chefiq_samples), 1)
+        self.assertEqual(chefiq_samples[0]["frame"]["statusHex"], "0350001a2b3c4d5e520100")
+        self.assertEqual(
+            chefiq_samples[0]["expected"],
+            {"sensors": {"tip": 72.7}, "batteryPct": 82},
+        )
+
+    def test_capture_stage_frames_reads_unnotified_readable_characteristics(self) -> None:
+        temp_uuid = "7edda774-045e-4bbf-909b-45d1991a2876"
+        batt_uuid = bbq_scout.MEATER_BATTERY_CHAR_UUID
+        svc_uuid = "a75cc7fc-c956-488f-ac2a-2dbc08b63a04"
+
+        class FakeGattClient:
+            is_connected = True
+
+            def __init__(self) -> None:
+                self.read_calls: list[str] = []
+
+            async def start_notify(self, uuid: str, cb: object) -> None:
+                if uuid == batt_uuid:
+                    cb(uuid, bytearray.fromhex("0900"))  # type: ignore[operator]
+
+            async def stop_notify(self, _uuid: str) -> None:
+                return None
+
+            async def read_gatt_char(self, uuid: str) -> bytearray:
+                self.read_calls.append(uuid)
+                if uuid == temp_uuid:
+                    return bytearray.fromhex("5801320030000000")
+                return bytearray.fromhex("0900")
+
+        client = FakeGattClient()
+        gatt_tree = {
+            "schemaVersion": "1.0",
+            "services": [
+                {
+                    "uuid": svc_uuid,
+                    "characteristics": [
+                        {"uuid": temp_uuid, "properties": ["notify", "read"]},
+                        {"uuid": batt_uuid, "properties": ["notify", "read"]},
+                    ],
+                }
+            ],
+        }
+        selected = {"address": "00:1A:2B:3C:4D:5E", "name": "MEATER"}
+
+        frames = asyncio.run(
+            bbq_scout.capture_stage_frames(
+                selected=selected,
+                client=client,
+                gatt_tree=gatt_tree,
+                protocol_id="meater",
+                protocol_class="B",
+                duration_seconds=0.01,
+            )
+        )
+        source_ids = {f["sourceId"] for f in frames}
+        self.assertIn(batt_uuid, source_ids)
+        self.assertIn(temp_uuid, source_ids)
+        # Only unnotified temp characteristic is read; notified battery characteristic is not re-read
+        self.assertEqual(client.read_calls, [temp_uuid])
+
+    def test_capture_stage_frames_preserves_ads_for_class_a_even_if_gatt_connected(self) -> None:
+        class FakeConnectedClient:
+            is_connected = True
+
+            async def start_notify(self, _uuid: str, _cb: object) -> None:
+                raise AssertionError("Class A capture must not use GATT-only notify path")
+
+            async def read_gatt_char(self, _uuid: str) -> bytearray:
+                raise AssertionError("Class A capture must not use GATT-only read path")
+
+        class FakeScanner:
+            def __init__(self, detection_callback: object) -> None:
+                self._cb = detection_callback
+
+            async def start(self) -> None:
+                device = SimpleNamespace(address="00:1A:2B:3C:4D:5E")
+                adv = SimpleNamespace(
+                    manufacturer_data={0x05CD: bytes.fromhex("0150ed00e200e200e300e400e400ed003916")},
+                    service_data={},
+                    rssi=-62,
+                    local_name="CQ60",
+                )
+                self._cb(device, adv)  # type: ignore[operator]
+
+            async def stop(self) -> None:
+                return None
+
+        gatt_tree = {
+            "schemaVersion": "1.0",
+            "services": [
+                {
+                    "uuid": bbq_scout.BLE_DIS_SERVICE_UUID,
+                    "characteristics": [
+                        {"uuid": bbq_scout.BLE_DIS_MODEL_CHAR_UUID, "properties": ["read"]}
+                    ],
+                }
+            ],
+        }
+        selected = {"address": "00:1A:2B:3C:4D:5E", "name": "CQ60"}
+
+        with mock.patch.object(bbq_scout, "_import_bleak", return_value=(object, FakeScanner)):
+            frames = asyncio.run(
+                bbq_scout.capture_stage_frames(
+                    selected=selected,
+                    client=FakeConnectedClient(),
+                    gatt_tree=gatt_tree,
+                    protocol_id="chefiq",
+                    protocol_class="A",
+                    duration_seconds=0.01,
+                )
+            )
+
+        self.assertEqual(len(frames), 1)
+        self.assertEqual(frames[0]["transport"], "ble_mfg")
+        self.assertEqual(frames[0]["companyId"], "05cd")
+        self.assertEqual(frames[0]["rawHex"], "0150ed00e200e200e300e400e400ed003916")
 
     def test_terminal_copy_obeys_ste100_rules(self) -> None:
         for warning in bbq_scout.SAFETY_WARNINGS:
