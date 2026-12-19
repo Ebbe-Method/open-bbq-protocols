@@ -68,28 +68,41 @@ Use this option for probes such as MEATER, ThermoPro, Inkbird, or Chef iQ Hub.
 
 Use this option for any probe, such as Chef iQ, Govee, or Combustion.
 
-1. Open Terminal on Mac or Linux, or open PowerShell on Windows.
-2. Download `bbq_scout.py` from the latest release page.
-3. Run one command below in your terminal.
+You do not need to install Python first. The command installs the free `uv` tool and the helper.
 
-With `uv`:
+On a Mac or a Linux computer:
 
-```bash
-uvx --with bleak python3 bbq_scout.py --probe meater
-```
-
-Or with standard Python 3:
+1. Open the **Terminal** app.
+2. Copy the full command below.
+3. Paste the command into Terminal.
+4. Push the Enter key.
 
 ```bash
-pip install bleak
-python3 bbq_scout.py --probe meater
+curl -LsSf https://astral.sh/uv/install.sh | sh && curl -fsSLO https://raw.githubusercontent.com/Ebbe-Method/open-bbq-protocols/main/tools/bbq-scout/bbq_scout.py && ~/.local/bin/uv run bbq_scout.py
 ```
 
-4. Replace `meater` with your probe brand.
-5. Select your probe number from the Bluetooth scan list.
-6. Complete the four kitchen test steps below.
-7. Type `y` at the end to send the scrubbed file directly.
-8. Or upload the saved `.json` file at [https://braai.ai/contribute](https://braai.ai/contribute).
+5. Click **Allow** if your Mac asks to let Terminal use Bluetooth.
+
+On a Windows computer:
+
+1. Open the Start menu and type `PowerShell`.
+2. Open **Windows PowerShell**.
+3. Copy the full command below.
+4. Paste the command into PowerShell.
+5. Push the Enter key.
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"; irm https://raw.githubusercontent.com/Ebbe-Method/open-bbq-protocols/main/tools/bbq-scout/bbq_scout.py -OutFile bbq_scout.py; & "$env:USERPROFILE\.local\bin\uv.exe" run bbq_scout.py
+```
+
+On all computers:
+
+1. Put the probe right next to the computer.
+2. Find your probe in the Bluetooth scan list (the RSSI number nearest to 0 is often your probe).
+3. Type the number for your probe.
+4. Complete the four kitchen test steps below.
+5. Type `y` at the end to send the scrubbed file directly.
+6. Or upload the saved `.json` file at [https://braai.ai/contribute](https://braai.ai/contribute).
 
 ---
 

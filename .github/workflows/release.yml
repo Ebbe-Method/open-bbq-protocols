@@ -230,7 +230,7 @@ jobs:
 
           \`\`\`bash
           curl -fsSLO ${SCOUT_URL}
-          uvx --with bleak python3 bbq_scout.py
+          uv run bbq_scout.py
           \`\`\`
 
           ### Verify Checksums
