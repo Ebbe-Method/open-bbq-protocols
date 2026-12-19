@@ -4,14 +4,17 @@ We welcome contributions across **three independent tracks** — whether you own
 
 ---
 
-## Track 1 — Device Scout PR (No Coding Required)
+## Track 1 — Device Scout (No Coding or GitHub Account Required)
 
-Have a BBQ thermometer that isn't `Hardware Verified` yet? Capture a clean, return-safe **Golden Capture Bundle** and open a PR with **only** `fixtures/<brand>/<model>/`.
+Have a BBQ thermometer that isn't `Hardware Verified` yet? Capture a clean, return-safe **Golden Capture Bundle**:
+
+- **Fastest path (no GitHub account required):** Follow the simple ASD-STE100 guide in [`docs/contribute-dad-guide.md`](docs/contribute-dad-guide.md) or open [https://braai.ai/contribute](https://braai.ai/contribute) (supports Chrome/Edge Web Bluetooth, the standalone 1-command [`tools/bbq-scout/bbq_scout.py`](tools/bbq-scout/bbq_scout.py) Python helper, and the free `nRF Connect` phone app).
+- **Direct GitHub PR path:** Open a PR with **only** `fixtures/<brand>/<model>/`:
 
 1. Follow the return-safe 6-stage guide in [`docs/testing-bench.md`](docs/testing-bench.md) (no smoke, no food, keep wireless probe tips below 195°F / 90°C).
-2. Capture raw BLE frames using the ESP32 Grill Box **USB Capture Mode** (`BBQ_CAPTURE_V1`), Android Bluetooth HCI snoop, or `bleak`, then run the guided CLI with built-in privacy scrubbing:
+2. Capture raw BLE frames using [`tools/bbq-scout/bbq_scout.py`](tools/bbq-scout/bbq_scout.py), the ESP32 Grill Box **USB Capture Mode** (`BBQ_CAPTURE_V1`), or Android Bluetooth HCI snoop, then run the guided CLI with built-in privacy scrubbing:
    ```bash
-   npx bbq-capture guide --serial-log capture.log
+   npx bbq-capture guide --serial-log capture.log --submit-url
    ```
 3. Verify your bundle locally:
    ```bash

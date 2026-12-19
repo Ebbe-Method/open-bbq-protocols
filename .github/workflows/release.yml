@@ -85,6 +85,9 @@ jobs:
       - name: Run unit tests
         run: npm test
 
+      - name: Run Python bbq-scout unit tests
+        run: python3 -m unittest discover -s tools/bbq-scout -p "test_*.py" -v
+
       - name: Validate Golden Capture Bundles & Matrix
         run: |
           npm run validate:fixtures
@@ -121,6 +124,8 @@ jobs:
           import { VALID_SENSOR_ROLES as TYPES_ROLES } from '@open-bbq/protocols/types';
           import { chefIqDecoder } from '@open-bbq/protocols/decoders';
           import { createDeclarativeDecoder } from '@open-bbq/protocols/declarative';
+          import { hashMacAddressAsync, isScrubbedMacAddress } from '@open-bbq/protocols/scrubber';
+          import { KNOWN_BLE_DISCOVERY_PROFILES } from '@open-bbq/protocols/discovery';
 
           const reading = decodeDeviceFrame({
             protocol: 'chefiq',
@@ -136,6 +141,8 @@ jobs:
           assert.equal(TYPES_ROLES.size, 15);
           assert.equal(chefIqDecoder.id, 'chefiq');
           assert.equal(typeof createDeclarativeDecoder, 'function');
+          assert.equal(isScrubbedMacAddress(await hashMacAddressAsync('00:1A:2B:3C:4D:5E')), true);
+          assert.equal(KNOWN_BLE_DISCOVERY_PROFILES.length >= 7, true);
           console.log('npm tarball smoke test passed');
           EOF
           node "$SMOKE_DIR/smoke.mjs"
@@ -159,6 +166,9 @@ jobs:
           import {
             brandLabelForProtocol,
             decodeDeviceFrame,
+            hashMacAddressAsync,
+            isScrubbedMacAddress,
+            KNOWN_BLE_DISCOVERY_PROFILES,
             VALID_SENSOR_ROLES,
             type DecodedDeviceReading,
           } from "./open-bbq-protocols-${RELEASE_VERSION}.mjs";
@@ -175,6 +185,9 @@ jobs:
           }
           if (brandLabelForProtocol("chefiq") !== "Chef iQ" || !VALID_SENSOR_ROLES.has("tip")) {
             throw new Error("Unexpected Deno parity exports");
+          }
+          if (!isScrubbedMacAddress(await hashMacAddressAsync("00:1A:2B:3C:4D:5E")) || KNOWN_BLE_DISCOVERY_PROFILES.length < 7) {
+            throw new Error("Unexpected Deno scrubber/discovery exports");
           }
           console.log("Deno check + runtime smoke test passed:", reading.sensors.length, "sensors");
           EOF
@@ -193,6 +206,7 @@ jobs:
           TGZ_URL="https://github.com/${REPO}/releases/download/${RELEASE_TAG}/open-bbq-protocols-${RELEASE_VERSION}.tgz"
           MJS_URL="https://github.com/${REPO}/releases/download/${RELEASE_TAG}/open-bbq-protocols-${RELEASE_VERSION}.mjs"
           DTS_URL="https://github.com/${REPO}/releases/download/${RELEASE_TAG}/open-bbq-protocols-${RELEASE_VERSION}.d.ts"
+          SCOUT_URL="https://github.com/${REPO}/releases/download/${RELEASE_TAG}/bbq_scout.py"
 
           cat > release-notes.md <<EOF
           ## \`@open-bbq/protocols\` ${RELEASE_TAG}
@@ -212,6 +226,13 @@ jobs:
           export * from "${MJS_URL}";
           \`\`\`
 
+          ### Standalone Probe Capture Helper (\`bbq_scout.py\`)
+
+          \`\`\`bash
+          curl -fsSLO ${SCOUT_URL}
+          uvx --with bleak python3 bbq_scout.py
+          \`\`\`
+
           ### Verify Checksums
 
           \`\`\`bash
@@ -222,6 +243,7 @@ jobs:
           - \`open-bbq-protocols-${RELEASE_VERSION}.tgz\` — Self-contained npm package tarball (\`dist/\`, \`README.md\`, \`LICENSE\`)
           - \`open-bbq-protocols-${RELEASE_VERSION}.mjs\` — Zero-dependency single-file ES2022 module bundle
           - \`open-bbq-protocols-${RELEASE_VERSION}.d.ts\` — Matching single-file TypeScript declarations
+          - \`bbq_scout.py\` — Standalone Python 3 + \`bleak\` BLE probe scout & privacy scrubber
           - \`SHA256SUMS.txt\` — SHA-256 checksums for all release assets
           EOF
 

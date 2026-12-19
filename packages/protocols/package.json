@@ -43,6 +43,14 @@
     "./declarative": {
       "types": "./dist/declarative/index.d.ts",
       "import": "./dist/declarative/index.js"
+    },
+    "./scrubber": {
+      "types": "./dist/scrubber.d.ts",
+      "import": "./dist/scrubber.js"
+    },
+    "./discovery": {
+      "types": "./dist/discovery.d.ts",
+      "import": "./dist/discovery.js"
     }
   },
   "files": [

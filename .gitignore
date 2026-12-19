@@ -8,3 +8,5 @@ secrets.yaml
 *.log
 /tmp/
 release-artifacts/
+__pycache__/
+*.pyc
