@@ -16,7 +16,7 @@ import { scrubGattTree, scrubMetadata, scrubSample, scrubText } from './scrubber
 import { parseUsbCaptureStream } from './serial.js';
 import { RETURN_SAFE_STAGES } from './stages.js';
 
-export const DEFAULT_PROBE_CONTRIBUTE_URL = 'https://braai.ai/functions/v1/probe-contribute';
+export const DEFAULT_PROBE_CONTRIBUTE_URL = 'https://api.braai.ai/functions/v1/probe-contribute';
 
 export interface WriteBundleInput {
   outDir: string;

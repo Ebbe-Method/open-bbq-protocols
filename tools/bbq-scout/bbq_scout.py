@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["bleak"]
+# ///
 """Standalone BBQ probe capture helper (Python 3 + bleak).
 
 Run on macOS, Windows, or Linux with zero repo clone required.
@@ -26,7 +30,7 @@ from typing import Any
 
 SCHEMA_VERSION = "1.0"
 DEFAULT_SCRUB_SALT = "open-bbq-protocols-v1"
-DEFAULT_SUBMIT_URL = "https://braai.ai/functions/v1/probe-contribute"
+DEFAULT_SUBMIT_URL = "https://api.braai.ai/functions/v1/probe-contribute"
 
 BLE_DIS_SERVICE_UUID = "0000180a-0000-1000-8000-00805f9b34fb"
 BLE_BATTERY_SERVICE_UUID = "0000180f-0000-1000-8000-00805f9b34fb"
