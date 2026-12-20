@@ -3,6 +3,7 @@ import {
   chefIqDecoder,
   combustionDecoder,
   goveeH5055Decoder,
+  goveeH5191Decoder,
   inkbirdIbbqDecoder,
   meaterDecoder,
   thermoProTp938Decoder,
@@ -15,6 +16,7 @@ export const PROTOCOL_BRAND_LABELS: Readonly<Record<string, string>> = {
   meater2: 'MEATER',
   thermopro_tp938: 'ThermoPro',
   govee_h5055: 'Govee',
+  govee_h5191: 'Govee',
   inkbird_ibbq: 'Inkbird',
   combustion: 'Combustion Inc.',
 };
@@ -96,6 +98,9 @@ export class ProtocolRegistry {
 }
 
 export const defaultDecoders: readonly ProtocolDecoder[] = [
+  // First: the H5191 company id is bytes of the unit's own address, so it can
+  // equal another brand's company id by chance. Its service UUID must win.
+  goveeH5191Decoder,
   chefIqDecoder,
   meaterDecoder,
   thermoProTp938Decoder,

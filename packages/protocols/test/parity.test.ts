@@ -50,7 +50,7 @@ import {
 
 describe('Braai-AI parity exports & consumer contract', () => {
   it('exports all brand labels, protocol decoders, constants, and sensor role sets', () => {
-    expect(PROTOCOL_DECODERS).toHaveLength(6);
+    expect(PROTOCOL_DECODERS).toHaveLength(7);
     expect(chefiqDecoder.id).toBe('chefiq');
     expect(meaterDecoder.id).toBe('meater');
     expect(thermoproTp938Decoder.id).toBe('thermopro_tp938');
