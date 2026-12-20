@@ -740,6 +740,29 @@ class TestBbqScoutBundleAndHelpers(unittest.TestCase):
         # Enter skips a sensor. Words are refused and asked again.
         self.assertEqual(run(["hot", "72", "", ""]), ({"tip": 72.0}, "F"))
 
+    def test_progress_line_and_plain_fallback(self) -> None:
+        line = bbq_scout.progress_line("Record Bluetooth data", 4.0, 8.0, 0)
+        self.assertIn("Record Bluetooth data", line)
+        self.assertIn("█" * 10 + "░" * 10, line)
+        self.assertIn(" 4s left", line)
+        ascii_line = bbq_scout.progress_line("Scan", 2.0, 4.0, 1, unicode_ok=False, width=4)
+        self.assertEqual(ascii_line, "/ Scan ##..  2s left")
+        self.assertEqual(bbq_scout.progress_line("Read the probe", 3.4, None, 2)[2:], "Read the probe  3s")
+        # Not a terminal (the test runner): no color codes, and the step still runs.
+        self.assertEqual(bbq_scout.style("hello", bbq_scout.FLAME, False), "hello")
+
+        async def slow() -> int:
+            return 7
+
+        import asyncio
+        import contextlib
+        import io
+
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            self.assertEqual(asyncio.run(bbq_scout.with_progress(slow(), "Read the probe")), 7)
+        self.assertEqual(buffer.getvalue(), "Read the probe...\n")
+
     def test_battery_level_accepts_percent_or_bars_and_can_be_skipped(self) -> None:
         self.assertEqual(bbq_scout.parse_battery_level("80"), 80)
         self.assertEqual(bbq_scout.parse_battery_level("80%"), 80)
