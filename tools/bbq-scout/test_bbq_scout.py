@@ -717,6 +717,29 @@ class TestBbqScoutBundleAndHelpers(unittest.TestCase):
             "Internal sensors: not sure. Ambient sensor: not sure.",
         )
 
+    def test_temperatures_are_asked_per_sensor_with_back_and_edit(self) -> None:
+        slots = bbq_scout.sensor_slots(1, True, "yes", "tip")
+        self.assertEqual([role for role, _ in slots], ["tip", "ambient"])
+        self.assertEqual(
+            [role for role, _ in bbq_scout.sensor_slots(4, True, "no", "tip")],
+            ["internal1", "internal2", "internal3", "internal4"],
+        )
+
+        def run(answers: list[str]) -> tuple[dict[str, float], str]:
+            queue = iter(answers)
+            return bbq_scout.ask_reference_temperatures(
+                slots, ask=lambda _prompt: next(queue), say=lambda _line: None
+            )
+
+        # Internal, ambient, then Enter to keep.
+        self.assertEqual(run(["72.5", "250", ""]), ({"tip": 72.5, "ambient": 250.0}, "F"))
+        # A typo, then "b" to go back and fix the first sensor.
+        self.assertEqual(run(["7", "b", "72", "250", ""]), ({"tip": 72.0, "ambient": 250.0}, "F"))
+        # Edit sensor 2 from the summary. A unit letter sets the unit.
+        self.assertEqual(run(["22 C", "12", "2", "121", ""]), ({"tip": 22.0, "ambient": 121.0}, "C"))
+        # Enter skips a sensor. Words are refused and asked again.
+        self.assertEqual(run(["hot", "72", "", ""]), ({"tip": 72.0}, "F"))
+
     def test_battery_level_accepts_percent_or_bars_and_can_be_skipped(self) -> None:
         self.assertEqual(bbq_scout.parse_battery_level("80"), 80)
         self.assertEqual(bbq_scout.parse_battery_level("80%"), 80)

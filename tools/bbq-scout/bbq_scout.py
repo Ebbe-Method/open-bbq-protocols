@@ -800,6 +800,92 @@ def choose_protocol_class(
     return "B" if gatt_connected else "A"
 
 
+def _parse_one_temperature(raw: str) -> tuple[float | None, str | None]:
+    """Parse one typed temperature. Returns (value, unit or None)."""
+    text = (raw or "").strip()
+    unit = None
+    match = re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*°?\s*([FfCc])?", text)
+    if not match:
+        return None, None
+    if match.group(2):
+        unit = match.group(2).upper()
+    return round(float(match.group(1)), 1), unit
+
+
+def sensor_slots(internal_count: int, count_known: bool, ambient: str, default_role: str) -> list[tuple[str, str]]:
+    """Return (role key, label) for each temperature the tool asks for, in order.
+
+    Internal sensors come first. The ambient sensor is always its own question.
+    """
+    slots: list[tuple[str, str]] = []
+    if internal_count <= 1:
+        slots.append((default_role or "tip", "Internal sensor (in the food)"))
+    else:
+        for index in range(1, internal_count + 1):
+            slots.append((f"internal{index}", f"Internal sensor {index} of {internal_count}"))
+    if ambient in ("yes", "not sure"):
+        slots.append(("ambient", "Ambient sensor (grill air)"))
+    return slots
+
+
+def ask_reference_temperatures(
+    slots: list[tuple[str, str]],
+    ask: Any = input,
+    say: Any = print,
+) -> tuple[dict[str, float], str]:
+    """Ask for one temperature per sensor, then let the person check and edit.
+
+    Enter skips a sensor. "b" goes back one sensor. After the last sensor the
+    tool shows all values: Enter keeps them, a sensor number edits that one.
+    """
+    values: dict[str, float] = {}
+    unit = "F"
+
+    def ask_one(index: int) -> str:
+        role, label = slots[index]
+        raw = str(ask(f"  {label}: ")).strip()
+        nonlocal unit
+        if raw.lower() == "b":
+            return "back"
+        if not raw:
+            values.pop(role, None)
+            return "next"
+        value, typed_unit = _parse_one_temperature(raw)
+        if value is None:
+            say("  Type a number, for example 72.5. Press Enter to skip.")
+            return "again"
+        values[role] = value
+        if typed_unit:
+            unit = typed_unit
+        return "next"
+
+    say("Type the temperature that your probe app shows for each sensor.")
+    say("Press Enter to skip a sensor. Type b to go back.")
+    index = 0
+    while index < len(slots):
+        outcome = ask_one(index)
+        if outcome == "back":
+            index = max(0, index - 1)
+        elif outcome == "next":
+            index += 1
+
+    while True:
+        summary = ", ".join(
+            f"{number}. {label}: {values[role] if role in values else 'skipped'}"
+            for number, (role, label) in enumerate(slots, start=1)
+        )
+        say(f"  You typed: {summary}")
+        choice = str(ask("  Press Enter to keep these. Type a sensor number to change it: ")).strip()
+        if not choice:
+            break
+        if choice.isdigit() and 1 <= int(choice) <= len(slots):
+            while ask_one(int(choice) - 1) == "again":
+                pass
+        else:
+            say("  Type a number from the list, or press Enter.")
+    return dict(values), unit
+
+
 def parse_battery_level(raw: str) -> int | None:
     """Turn what a probe app shows into a percent, or None when skipped.
 
@@ -1263,10 +1349,17 @@ async def run_interactive(args: argparse.Namespace) -> int:
                 print("No data arrived in this step.")
                 continue
 
-            temp_input = input(
-                f"Type the temperature your probe app shows (example: {prompt_example}): "
-            ).strip()
-            sensors_map, unit = parse_reference_temperatures(temp_input, default_role=default_role)
+            if profile and profile.get("promptExample"):
+                # A known probe has its own sensor names. Keep its one-line entry.
+                temp_input = input(
+                    f"Type the temperature your probe app shows (example: {prompt_example}): "
+                ).strip()
+                sensors_map, unit = parse_reference_temperatures(temp_input, default_role=default_role)
+            else:
+                internal_count = sensor_count - 1 if ambient_answer == "yes" else sensor_count
+                sensors_map, unit = ask_reference_temperatures(
+                    sensor_slots(internal_count, sensor_count_known, ambient_answer, default_role)
+                )
             battery_pct = stated_battery_pct if stated_battery_pct is not None else dis_info.get("batteryPct")
 
             stage_samples = build_stage_samples(
