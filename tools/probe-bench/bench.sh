@@ -29,7 +29,10 @@ start() {
   local slug="${1:?give a device slug, for example govee-h5191}"
   mkdir -p "$BENCH_HOME"
   [ -L "$CURRENT" ] && { echo "A session is already running: $(readlink "$CURRENT")" >&2; exit 1; }
-  local dir="$BENCH_HOME/sessions/$(date +%Y-%m-%d-%H%M)-$slug"
+  # Seconds in the name, and a refusal to reuse a folder: a second start in the same
+  # minute must not write over the markers of the first session or add to its captures.
+  local dir="$BENCH_HOME/sessions/$(date +%Y-%m-%d-%H%M%S)-$slug"
+  [ -e "$dir" ] && { echo "The session folder exists already: $dir. Wait one second and start again." >&2; exit 1; }
   mkdir -p "$dir"
   printf 'time\tlabel\tnote\n%s\tstart\t%s\n' "$(now)" "$slug" > "$dir/markers.tsv"
 

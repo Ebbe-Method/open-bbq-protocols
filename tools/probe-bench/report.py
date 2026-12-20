@@ -52,6 +52,18 @@ def summarize(rows):
     return devices
 
 
+def most_informative(key, listeners):
+    """The listener that saw the most different payloads from this device.
+
+    The ranking uses the largest payload count, so the printed numbers must come
+    from the same listener. A listener that heard one payload many times must not
+    hide the changes that a second listener recorded.
+    """
+    heard = [name for name, devices in listeners.items() if key in devices]
+    best = max(heard, key=lambda name: (len(listeners[name][key]["payloads"]), listeners[name][key]["n"]))
+    return best, heard
+
+
 def read_btsnoop(path):
     """Count what the phone's Bluetooth packet log holds. None if there is no log."""
     if not os.path.exists(path):
@@ -101,13 +113,14 @@ def main():
     ranked = sorted(keys, key=lambda k: -max(len(d[k]["payloads"]) if k in d else 0 for d in listeners.values()))
     print("\nDevices, most payload changes first:")
     for key in ranked[:25]:
-        heard = [n for n, d in listeners.items() if key in d]
-        best = max((listeners[n][key] for n in heard), key=lambda d: d["n"])
-        names = ", ".join(sorted(best["names"])) or "(no name)"
+        best_name, heard = most_informative(key, listeners)
+        best = listeners[best_name][key]
+        names = ", ".join(sorted(set().union(*(listeners[n][key]["names"] for n in heard)))) or "(no name)"
+        counts = ", ".join(f"{n}: {len(listeners[n][key]['payloads'])} in {listeners[n][key]['n']} lines" for n in heard)
         print(f"  {names}")
         print(f"    services {list(key[0]) or '-'}  maker ids {list(key[1]) or '-'}  service data {list(key[2]) or '-'}")
-        print(f"    {len(best['payloads'])} different payloads in {best['n']} lines, "
-              f"signal {min(best['rssi'])} to {max(best['rssi'])} dBm, heard by: {', '.join(heard)}")
+        print(f"    different payloads by listener: {counts}")
+        print(f"    signal at {best_name}: {min(best['rssi'])} to {max(best['rssi'])} dBm")
 
     phone = read_btsnoop(os.path.join(session, "btsnoop_hci.log"))
     print("\nphone packet log:", end=" ")

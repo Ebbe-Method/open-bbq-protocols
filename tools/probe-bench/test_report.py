@@ -39,6 +39,20 @@ class ReportTest(unittest.TestCase):
         empty = {"address": "x", "rssi": -80, "name": "", "uuids": [], "mfg": [], "svc": [], "ts": 1.0}
         self.assertEqual(len(report.summarize([empty])), 0)
 
+    def test_most_informative_listener_is_chosen_by_payload_count_not_line_count(self):
+        # The scout saw 3 different payloads. The computer saw one payload 10 times.
+        scout = report.summarize([row("a", "aa"), row("a", "bb"), row("a", "cc")])
+        computer = report.summarize([row("b", "aa")] * 10)
+        key = next(iter(scout))
+        best, heard = report.most_informative(key, {"esp32": scout, "computer": computer})
+        self.assertEqual(best, "esp32")
+        self.assertEqual(heard, ["esp32", "computer"])
+
+    def test_most_informative_listener_when_only_one_heard_the_device(self):
+        scout = report.summarize([row("a", "aa")])
+        key = next(iter(scout))
+        self.assertEqual(report.most_informative(key, {"esp32": scout, "computer": {}}), ("esp32", ["esp32"]))
+
     def test_read_jsonl_skips_a_line_cut_short(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "scout.jsonl")

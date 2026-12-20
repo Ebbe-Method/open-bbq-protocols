@@ -65,7 +65,7 @@ For a fan controller, mark each command you send in the vendor app: `fan-on`, `f
 
 ## What a session holds
 
-Sessions are saved in `$BENCH_HOME/sessions/<date>-<device>/`.
+Sessions are saved in `$BENCH_HOME/sessions/<date>-<time>-<device>/`.
 
 | File | Contents |
 |---|---|
