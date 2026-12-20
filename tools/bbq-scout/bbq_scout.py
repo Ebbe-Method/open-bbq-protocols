@@ -1136,6 +1136,8 @@ async def run_interactive(args: argparse.Namespace) -> int:
     for line in PRIVACY_NOTICE:
         print(line)
     print("\nTurn on your probe and keep it near this computer.")
+    print("Wake the probe the way its manual says. Example: press the power button one time.")
+    print("Do not pair the probe in the Bluetooth settings of this computer.")
     print("Close the probe phone app before you start.")
     input("Press Enter to start the Bluetooth scan: ")
 
@@ -1162,7 +1164,7 @@ async def run_interactive(args: argparse.Namespace) -> int:
         print("Type a valid number from the list.")
 
     profile = selected["profile"]
-    print("\nConnect to the probe and read its Bluetooth table...")
+    print("\nThe tool now reads the probe. You do nothing. Wait about 20 seconds...")
     gatt_tree, dis_info, client = await inspect_gatt_tree(selected["device"], args.salt)
 
     if gatt_tree is not None:
