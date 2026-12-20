@@ -141,4 +141,4 @@ Everything is cleaned on their own device before it is sent. The Bluetooth addre
 
 If they also write code and want to open a pull request themselves, point them to [`CONTRIBUTING.md`](../CONTRIBUTING.md).
 
-After the upload, the helper prints a link that starts with `https://braai.ai/contribute?claim=`. The link is optional. It adds the capture to the person's Braai account after they sign in.
+After the upload, the helper prints a link that starts with `https://braai.ai/contribute?claim=`. The link is optional. It adds the capture to the person's Braai account after they sign in. The link holds a private key, so tell the person not to share it. After the upload the person is done: they do not repeat the steps on the website.

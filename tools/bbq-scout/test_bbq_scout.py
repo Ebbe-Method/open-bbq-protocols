@@ -705,6 +705,11 @@ class TestBbqScoutBundleAndHelpers(unittest.TestCase):
             bbq_scout.build_claim_url("SCOUT-ABC234"),
             "https://braai.ai/contribute?claim=SCOUT-ABC234",
         )
+        self.assertEqual(
+            bbq_scout.build_claim_url("SCOUT-ABC234-K7M2P9QX4TWN8RZ3"),
+            "https://braai.ai/contribute?claim=SCOUT-ABC234-K7M2P9QX4TWN8RZ3",
+        )
+        self.assertIsNone(bbq_scout.build_claim_url("SCOUT-ABC234-SHORT"))
         self.assertIsNone(bbq_scout.build_claim_url("SCOUT-abc"))
         self.assertIsNone(bbq_scout.build_claim_url("x&next=evil"))
         self.assertIsNone(bbq_scout.build_claim_url(""))

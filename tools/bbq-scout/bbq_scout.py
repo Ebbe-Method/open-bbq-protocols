@@ -704,6 +704,7 @@ def post_capture_bundle(submit_url: str, bundle: dict[str, Any], timeout: int = 
                 "ok": 200 <= resp.status < 300,
                 "status": resp.status,
                 "receiptCode": data.get("receiptCode"),
+                "claimCode": data.get("claimCode"),
                 "githubIssueUrl": data.get("githubIssueUrl"),
             }
     except urllib.error.HTTPError as err:
@@ -799,11 +800,16 @@ def choose_protocol_class(
     return "B" if gatt_connected else "A"
 
 
-def build_claim_url(receipt_code: str) -> str | None:
-    """Link that adds an uploaded capture to the person's Braai account."""
-    if not re.fullmatch(r"SCOUT-[A-Z0-9]{6}", receipt_code or ""):
+def build_claim_url(claim_code: str) -> str | None:
+    """Link that adds an uploaded capture to the person's Braai account.
+
+    A claim code is the receipt code plus a private key that the server gives
+    only to the sender. The receipt code alone can be public, so it is not
+    proof of who sent a capture.
+    """
+    if not re.fullmatch(r"SCOUT-[A-Z0-9]{6}(-[A-Z0-9]{16})?", claim_code or ""):
         return None
-    return f"{CLAIM_URL_PREFIX}{receipt_code}"
+    return f"{CLAIM_URL_PREFIX}{claim_code}"
 
 
 async def scan_ble_devices(
@@ -1238,7 +1244,9 @@ async def run_interactive(args: argparse.Namespace) -> int:
         else Path(f"bbq-probe-capture-{slugify(brand)}-{slugify(model)}.json")
     )
     out_path.write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
-    print(f"\nSaved scrubbed file: {out_path}")
+    out_path = out_path.resolve()
+    print("\nSaved scrubbed file:")
+    print(f"  {out_path}")
     print("Privacy check complete. Real device IDs and personal text do not appear in this file.")
 
     submit_url = args.submit_url or DEFAULT_SUBMIT_URL
@@ -1249,10 +1257,13 @@ async def run_interactive(args: argparse.Namespace) -> int:
         if result.get("ok"):
             receipt = result.get("receiptCode") or "SAVED"
             print(f"Upload complete. Receipt code: {receipt}")
-            claim_url = build_claim_url(str(receipt))
+            print("You are done. The project has your capture.")
+            print("You do not need to do the steps on the website again.")
+            claim_url = build_claim_url(str(result.get("claimCode") or receipt))
             if claim_url:
                 print("Optional: open this link to add the capture to your Braai account.")
                 print(f"  {claim_url}")
+                print("Keep this link private. It proves that the capture is yours.")
             if result.get("githubIssueUrl"):
                 print(f"Issue link: {result['githubIssueUrl']}")
         else:
