@@ -947,12 +947,111 @@ def build_claim_url(claim_code: str) -> str | None:
     return f"{CLAIM_URL_PREFIX}{claim_code}"
 
 
+# ---------------------------------------------------------------------------
+# Terminal polish: color and a live progress line. Plain text when the output
+# is not a terminal, when NO_COLOR is set, or when the terminal cannot show it.
+# ---------------------------------------------------------------------------
+
+SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+SPINNER_FRAMES_ASCII = ("|", "/", "-", "\\")
+FLAME = "38;5;208"
+GREEN = "32"
+DIM = "2"
+BOLD = "1"
+
+
+def terminal_is_fancy(stream: Any = None) -> bool:
+    """True when the tool can draw color and a live line on this output."""
+    import os
+
+    stream = stream or sys.stdout
+    if os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
+        return False
+    try:
+        if not stream.isatty():
+            return False
+    except Exception:
+        return False
+    if os.name == "nt":
+        os.system("")  # Turns on ANSI escape codes in the Windows console.
+    return True
+
+
+def terminal_supports_unicode(stream: Any = None) -> bool:
+    stream = stream or sys.stdout
+    try:
+        "".join(SPINNER_FRAMES + ("█", "░", "✓")).encode(getattr(stream, "encoding", None) or "ascii")
+        return True
+    except (UnicodeError, LookupError):
+        return False
+
+
+def style(text: str, code: str, fancy: bool | None = None) -> str:
+    """Wrap text in an ANSI color code when the terminal can show it."""
+    if fancy is None:
+        fancy = terminal_is_fancy()
+    return f"\x1b[{code}m{text}\x1b[0m" if fancy else text
+
+
+def progress_line(
+    label: str,
+    elapsed: float,
+    total: float | None,
+    tick: int,
+    unicode_ok: bool = True,
+    width: int = 20,
+) -> str:
+    """One frame of the live line: spinner, label, and a bar or a timer."""
+    frames = SPINNER_FRAMES if unicode_ok else SPINNER_FRAMES_ASCII
+    spinner = frames[tick % len(frames)]
+    if total and total > 0:
+        done = min(1.0, max(0.0, elapsed / total))
+        filled = int(round(done * width))
+        full, empty = ("█", "░") if unicode_ok else ("#", ".")
+        left = max(0, int(round(total - elapsed)))
+        return f"{spinner} {label} {full * filled}{empty * (width - filled)} {left:2d}s left"
+    return f"{spinner} {label} {int(elapsed):2d}s"
+
+
+async def with_progress(awaitable: Any, label: str, total: float | None = None) -> Any:
+    """Await a slow step and show that the tool is alive while it runs."""
+    import time
+
+    if not terminal_is_fancy():
+        print(f"{label}...")
+        return await awaitable
+
+    unicode_ok = terminal_supports_unicode()
+    started = time.monotonic()
+    task = asyncio.ensure_future(awaitable)
+    tick = 0
+    try:
+        while not task.done():
+            line = progress_line(label, time.monotonic() - started, total, tick, unicode_ok)
+            sys.stdout.write("\r\x1b[2K" + style(line, FLAME, True))
+            sys.stdout.flush()
+            tick += 1
+            await asyncio.wait({task}, timeout=0.1)
+    finally:
+        sys.stdout.write("\r\x1b[2K")
+        sys.stdout.flush()
+    result = task.result()
+    mark = "✓" if unicode_ok else "OK"
+    took = time.monotonic() - started
+    print(style(f"{mark} {label}", GREEN, True) + style(f" ({took:.0f}s)", DIM, True))
+    return result
+
+
 async def scan_ble_devices(
     scan_seconds: float, probe_hint: str | None = None
 ) -> list[dict[str, Any]]:
     _, BleakScanner = _import_bleak()
-    print(f"\nScan nearby Bluetooth devices for {int(scan_seconds)} seconds...")
-    discovered = await BleakScanner.discover(timeout=scan_seconds, return_adv=True)
+    print("")
+    discovered = await with_progress(
+        BleakScanner.discover(timeout=scan_seconds, return_adv=True),
+        "Scan nearby Bluetooth devices",
+        total=scan_seconds,
+    )
 
     results: list[dict[str, Any]] = []
     for _key, (device, adv) in discovered.items():
@@ -1215,7 +1314,7 @@ def _deduplicate_frames(frames: list[dict[str, Any]], limit: int = 3) -> list[di
 
 
 async def run_interactive(args: argparse.Namespace) -> int:
-    print("\n=== Open BBQ Protocols — Probe Capture Helper ===")
+    print("\n" + style("=== Open BBQ Protocols — Probe Capture Helper ===", f"{BOLD};{FLAME}"))
     for warning in SAFETY_WARNINGS:
         print(warning)
     print("")
@@ -1250,8 +1349,11 @@ async def run_interactive(args: argparse.Namespace) -> int:
         print("Type a valid number from the list.")
 
     profile = selected["profile"]
-    print("\nThe tool now reads the probe. You do nothing. Wait about 20 seconds...")
-    gatt_tree, dis_info, client = await inspect_gatt_tree(selected["device"], args.salt)
+    print("\nThe tool now reads the probe. You do nothing. Wait about 20 seconds.")
+    gatt_tree, dis_info, client = await with_progress(
+        inspect_gatt_tree(selected["device"], args.salt),
+        "Read the probe",
+    )
 
     if gatt_tree is not None:
         print(f"The probe connected. Found {len(gatt_tree['services'])} Bluetooth service(s).")
@@ -1310,7 +1412,7 @@ async def run_interactive(args: argparse.Namespace) -> int:
 
     try:
         for stage_info in BENCH_STAGES:
-            print(f"\n--- Step {stage_info['number']}: {stage_info['title']} ---")
+            print("\n" + style(f"--- Step {stage_info['number']}: {stage_info['title']} ---", f"{BOLD};{FLAME}"))
             for line in stage_info["instructions"]:
                 print(f"  {line}")
 
@@ -1319,14 +1421,17 @@ async def run_interactive(args: argparse.Namespace) -> int:
                 print("Skipped this step.")
                 continue
 
-            print("Record Bluetooth data for 8 seconds...")
-            frames = await capture_stage_frames(
-                selected=selected,
-                client=client,
-                gatt_tree=gatt_tree,
-                protocol_id=protocol_id,
-                protocol_class=protocol_class,
-                duration_seconds=8.0,
+            frames = await with_progress(
+                capture_stage_frames(
+                    selected=selected,
+                    client=client,
+                    gatt_tree=gatt_tree,
+                    protocol_id=protocol_id,
+                    protocol_class=protocol_class,
+                    duration_seconds=8.0,
+                ),
+                "Record Bluetooth data",
+                total=8.0,
             )
             unique_frames = _deduplicate_frames(frames, limit=4)
 
@@ -1422,7 +1527,7 @@ async def run_interactive(args: argparse.Namespace) -> int:
         if result.get("ok"):
             receipt = result.get("receiptCode") or "SAVED"
             print(f"Upload complete. Receipt code: {receipt}")
-            print("You are done. The project has your capture.")
+            print(style("You are done. The project has your capture.", f"{BOLD};{GREEN}"))
             print("You do not need to do the steps on the website again.")
             claim_url = build_claim_url(str(result.get("claimCode") or receipt))
             if claim_url:
