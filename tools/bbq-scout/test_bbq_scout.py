@@ -754,7 +754,6 @@ class TestBbqScoutBundleAndHelpers(unittest.TestCase):
         async def slow() -> int:
             return 7
 
-        import asyncio
         import contextlib
         import io
 
