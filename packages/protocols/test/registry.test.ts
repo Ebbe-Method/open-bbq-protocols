@@ -66,7 +66,7 @@ describe('ProtocolRegistry auto-dispatch & runtime-agnostic guarantee', () => {
       })?.id,
     ).toBe('inkbird_ibbq');
 
-    expect(defaultRegistry.list().length).toBe(6);
+    expect(defaultRegistry.list().length).toBe(7);
   });
 
   it('contains zero Node-only API imports inside packages/protocols/src', () => {

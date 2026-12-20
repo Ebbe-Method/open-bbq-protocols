@@ -7,7 +7,7 @@
 # - Additive v2 JSON ingest (schemaVersion: 2, backward-compatible with v1 gauge + chefiq)
 # - Modular BLE drivers: Chef iQ (passive + optional hub), ThermoPro TP938/TP920W,
 #   MEATER Gen 1 & Gen 2 auto-detect (+ backoff gate + "Connect to MEATER" pause toggle),
-#   and passive scanning for Govee H5055, Inkbird iBBQ, and Combustion Inc. (0x09C7)
+#   and passive scanning for Govee H5055 and H5191, Inkbird iBBQ, and Combustion Inc. (0x09C7)
 # - USB Capture Mode switch emitting BBQ_CAPTURE_V1 lines for @open-bbq/capture-cli
 
 substitutions:
@@ -168,6 +168,16 @@ esp32_ble_tracker:
               id(chefiq_hub).set_enabled(false);
             }
 
+            // A device with no constant company id (Govee H5191) is known by a 16-bit service UUID.
+            uint16_t passive_service = 0;
+            for (auto &svc : x.get_service_uuids()) {
+              auto raw = svc.get_uuid();
+              if (raw.len == ESP_UUID_LEN_16 &&
+                  raw.uuid.uuid16 == grill_box::GOVEE_H5191_SERVICE_UUID16) {
+                passive_service = raw.uuid.uuid16;
+              }
+            }
+
             // 4. Manufacturer Data routing: Chef iQ (0x05CD), Combustion (0x09C7), Govee, Inkbird
             for (auto data : x.get_manufacturer_datas()) {
               auto uuid = data.uuid.get_uuid();
@@ -195,7 +205,8 @@ esp32_ble_tracker:
               }
 
               std::string matched_proto;
-              if (grill_box::note_passive_mfg(address, cid, name, data.data, rssi, &matched_proto)) {
+              if (grill_box::note_passive_mfg(address, cid, name, data.data, rssi, &matched_proto,
+                                              passive_service)) {
                 static uint32_t passive_heard = 0;
                 id(passive_packets).publish_state(++passive_heard);
                 if (id(usb_capture_mode).state) {

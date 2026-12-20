@@ -8,21 +8,25 @@ import {
   decodeCombustionBytes,
   decodeDeviceFrame,
   decodeFrame,
+  decodeGoveeH5191Bytes,
   decodeMeaterBattery,
   decodeThermoProTp938Frame,
   deviceSlotKey,
   expandDeviceSlots,
+  GOVEE_H5191_SERVICE_UUID,
   goveeH5055Decoder,
+  goveeH5191Decoder,
+  hexToBytes,
   inkbirdIbbqDecoder,
-  meaterDecoder,
   MEATER_BATTERY_CHAR_UUID,
   MEATER_GEN2_SERVICE_UUID,
   MEATER_SERVICE_UUID,
   MEATER_TEMP_CHAR_UUID,
+  meaterDecoder,
   packCombustionTemperatures,
-  thermoProTp938Decoder,
   THERMOPRO_TP938_NOTIFY_CHAR_UUID,
   THERMOPRO_TP938_SERVICE_UUID,
+  thermoProTp938Decoder,
 } from '../src/index.js';
 
 function u16leHex(val: number): string {
@@ -336,5 +340,79 @@ describe('Combustion Inc. 0x09C7 packed 13-bit 8-sensor decoder (0.05°C/LSB)', 
     const nonProbe = new Uint8Array(18);
     nonProbe[0] = 0x02;
     expect(decodeCombustionBytes(nonProbe)).toBeNull();
+  });
+});
+
+describe('Govee H5191 (GoveeLife) passive single wireless probe decoder', () => {
+  // Frames captured on hardware (2026-12-20) and checked against the vendor app.
+  // The first payload byte and the company id are replaced: on a real unit they
+  // hold bytes of the Bluetooth address.
+  const ROOM = '5541000201c83c040898ffffffff0834ffffffff';
+  const ICE_WATER = '5541000201c8390400c8ffffffff07d0ffffffff';
+  const NO_READING = '5541000201c86500ffffffffffffffffffffffff';
+  const frame = (rawHex: string) => ({
+    address: '02:11:22:33:44:55',
+    transport: 'ble_mfg' as const,
+    protocol: 'govee_h5191',
+    companyId: '3344',
+    rawHex,
+  });
+
+  it('decodes the probe and the second sensor as big-endian hundredths of °C', () => {
+    const room = decodeFrame(frame(ROOM));
+    expect(room?.protocol).toBe('govee_h5191');
+    expect(room?.brand).toBe('Govee');
+    expect(room?.model).toBe('H5191');
+    expect(room?.sensors).toEqual([
+      { role: 'tip', tempC: 22, tempF: 71.6 },
+      { role: 'ambient', tempC: 21, tempF: 69.8 },
+    ]);
+
+    expect(decodeFrame(frame(ICE_WATER))?.sensors).toEqual([
+      { role: 'tip', tempC: 2, tempF: 35.6 },
+      { role: 'ambient', tempC: 20, tempF: 68 },
+    ]);
+  });
+
+  it('returns no reading when each temperature field is 0xFFFF', () => {
+    expect(decodeFrame(frame(NO_READING))).toBeNull();
+  });
+
+  it('keeps the second sensor when only the probe has no reading', () => {
+    const ambientOnly = '5541000201c83c04ffffffffffff0834ffffffff';
+    expect(decodeFrame(frame(ambientOnly))?.sensors).toEqual([
+      { role: 'ambient', tempC: 21, tempF: 69.8 },
+    ]);
+  });
+
+  it('accepts a payload that still has the 2-byte company id in front', () => {
+    expect(decodeGoveeH5191Bytes(hexToBytes('3344' + ROOM)!)?.sensors).toHaveLength(2);
+  });
+
+  it('rejects a payload of the wrong length', () => {
+    expect(decodeGoveeH5191Bytes(hexToBytes(ROOM.slice(0, 28))!)).toBeNull();
+    expect(decodeGoveeH5191Bytes(hexToBytes(ROOM + '00')!)).toBeNull();
+  });
+
+  it('matches on the service UUID when there is no protocol hint, and never on the company id', () => {
+    const byUuid = decodeFrame({
+      address: '02:11:22:33:44:55',
+      transport: 'ble_mfg',
+      serviceUuid: GOVEE_H5191_SERVICE_UUID,
+      rawHex: ROOM,
+    });
+    expect(byUuid?.protocol).toBe('govee_h5191');
+
+    const noHint = decodeFrame({
+      address: '02:11:22:33:44:55',
+      transport: 'ble_mfg',
+      companyId: '3344',
+      rawHex: ROOM,
+    });
+    expect(noHint?.protocol).not.toBe('govee_h5191');
+  });
+
+  it('does not take a frame that names another protocol', () => {
+    expect(goveeH5191Decoder.matches({ ...frame(ROOM), protocol: 'govee_h5055' })).toBe(false);
   });
 });

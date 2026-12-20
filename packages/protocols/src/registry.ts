@@ -3,6 +3,7 @@ import {
   chefIqDecoder,
   combustionDecoder,
   goveeH5055Decoder,
+  goveeH5191Decoder,
   inkbirdIbbqDecoder,
   meaterDecoder,
   thermoProTp938Decoder,
@@ -15,6 +16,7 @@ export const PROTOCOL_BRAND_LABELS: Readonly<Record<string, string>> = {
   meater2: 'MEATER',
   thermopro_tp938: 'ThermoPro',
   govee_h5055: 'Govee',
+  govee_h5191: 'Govee',
   inkbird_ibbq: 'Inkbird',
   combustion: 'Combustion Inc.',
 };
@@ -100,6 +102,7 @@ export const defaultDecoders: readonly ProtocolDecoder[] = [
   meaterDecoder,
   thermoProTp938Decoder,
   goveeH5055Decoder,
+  goveeH5191Decoder,
   inkbirdIbbqDecoder,
   combustionDecoder,
 ];

@@ -36,7 +36,7 @@ v1 includes decoders and reference fixtures for:
 - **Chef iQ** (`CQ60` passive `0x05CD` + `CQ60-4C-HUB` GATT)
 - **MEATER** (`MEATER` / `MEATER+` Gen 1 2-sensor GATT + `MEATER 2 Plus` / `MEATER Pro` Gen 2 6-sensor auto-detect GATT)
 - **ThermoPro** (`TP938` / `TP920W` TempGauge `0x30` BCD GATT + normalized passthrough)
-- **Govee** (`H5055` passive multi-probe BLE)
+- **Govee** (`H5055` passive multi-probe BLE, `H5191` GoveeLife passive single wireless probe)
 - **Inkbird** (`IBT-2X` / `IBT-4XS` / `IBT-6XS` iBBQ passive & `0xFFF4` notify)
 - **Combustion Inc.** (`Predictive Thermometer` `0x09C7` packed 13-bit 8-sensor passive BLE)
 

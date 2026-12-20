@@ -135,6 +135,19 @@ int main() {
                                     bytes("000002494e4b00015802f6ff"), -63, &matched),
         "Inkbird iBBQ captured passively");
   check(matched == "inkbird_ibbq", "Inkbird iBBQ protocol matched");
+  // The H5191 company id is bytes of the unit's address, so only the service UUID identifies it.
+  check(grill_box::note_passive_mfg("02:11:22:33:44:55", 0x3344, "",
+                                    bytes("5541000201c83c040898ffffffff0834ffffffff"), -50,
+                                    &matched, 0x9151),
+        "Govee H5191 captured passively by service UUID 0x9151");
+  check(matched == "govee_h5191", "Govee H5191 protocol matched");
+  check(!grill_box::note_passive_mfg("02:11:22:33:44:56", 0x3344, "",
+                                     bytes("5541000201c83c040898ffffffff0834ffffffff"), -50,
+                                     &matched),
+        "the same payload with no service UUID is not taken");
+  check(!grill_box::note_passive_mfg("02:11:22:33:44:57", 0x3344, "", bytes("5541000201c83c04"),
+                                     -50, &matched, 0x9151),
+        "a short H5191 payload is not taken");
 
   // --- 6. Additive v2 JSON body preserves v1 fields + adds schemaVersion:2 & devices[] ---
   // Refresh direct Chef iQ broadcast after the backoff-clock tests above.
@@ -162,6 +175,8 @@ int main() {
         "devices[] includes govee_h5055");
   check(json.find("\"protocol\":\"inkbird_ibbq\"") != std::string::npos,
         "devices[] includes inkbird_ibbq");
+  check(json.find("\"protocol\":\"govee_h5191\"") != std::string::npos,
+        "devices[] includes govee_h5191");
 
   // --- 7. USB Capture Mode line formatting & self-pairing key ---
   std::string cap = grill_box::format_usb_capture_line("meater", "02:4D:45:41:01:01", "gatt_notify",

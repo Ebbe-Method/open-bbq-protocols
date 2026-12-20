@@ -121,7 +121,7 @@ export interface NormalizedDevicePayload {
 }
 
 export interface RawFrame {
-  /** Explicit protocol hint (e.g. 'chefiq', 'meater', 'meater2', 'thermopro_tp938', 'govee_h5055', 'inkbird_ibbq', 'combustion'). */
+  /** Explicit protocol hint (e.g. 'chefiq', 'meater', 'meater2', 'thermopro_tp938', 'govee_h5055', 'govee_h5191', 'inkbird_ibbq', 'combustion'). */
   protocol?: string;
   /** Device Bluetooth MAC address or anonymized ID (e.g. AA:BB:CC:DD:EE:FF). */
   address: string;
