@@ -53,5 +53,6 @@ Help improve the protocol testing methodology, capture adapters, and verificatio
 
 - **Add a pluggable check:** Create an isolated check module in `packages/test-harness/src/checks/<name>.ts`, export it in `checks/index.ts`, and add unit tests in `packages/test-harness/test/`.
 - **Improve capture adapters:** Extend `packages/capture-cli/` (e.g., WebSerial, `bleak` bridges, Android `btsnoop_hci.log` parsers, richer scrubbers).
+- **Improve the probe bench:** [`tools/probe-bench/`](tools/probe-bench/README.md) records an unknown device from an ESP32 scout, the computer and an Android phone at the same time. Its README lists open ideas: a session-to-bundle converter, a live window, a Windows port.
 - **Schema evolution:** Preserve backward compatibility with `schemaVersion: "1.0"` fixtures unless proposing a versioned migration.
 - Open a PR using the **Test Suite & Capture Tooling (Track 3)** template (`.github/PULL_REQUEST_TEMPLATE/test-suite.md`).

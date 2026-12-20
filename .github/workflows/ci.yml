@@ -39,6 +39,11 @@ jobs:
       - name: Run Python bbq-scout unit tests
         run: python3 -m unittest discover -s tools/bbq-scout -p "test_*.py" -v
 
+      - name: Run Python probe-bench unit tests
+        run: |
+          python3 -m unittest discover -s tools/probe-bench -p "test_*.py" -v
+          bash -n tools/probe-bench/bench.sh
+
       - name: Validate Golden Capture Bundles
         run: npm run validate:fixtures
 

@@ -34,7 +34,22 @@ A thermometer is not onboarded until it leaves behind a privacy-scrubbed, schema
 - **Class B — Open GATT / Simple Handshake** (MEATER Gen 1/2, ThermoPro TP938, classic Inkbird iBBQ `0xFFF0`): ESP32 connects, sends fixed init bytes if needed, subscribes to notifications, and forwards raw hex. Check single-slot vendor-app contention!
 - **Class C — Auth / Encrypted GATT** (Weber iGrill challenge-response, newer authenticated wireless probes): extract handshake from Android HCI snoop and document contention behavior.
 
-## 5. Golden Capture Bundle Exit Gate
+## 5. Explore an Unknown Device First (Optional)
+
+If you do not know the protocol class of a device, record it with the probe bench before you make a bundle. [`tools/probe-bench`](../tools/probe-bench/README.md) runs three listeners together: a spare ESP32 with the scan-everything [`firmware/ble-scout`](../firmware/ble-scout/ble-scout.yaml), the computer's Bluetooth, and an Android phone that records the vendor app's screen and its Bluetooth HCI log.
+
+```bash
+tools/probe-bench/bench.sh start <brand>-<model>
+tools/probe-bench/bench.sh mark ice-bath "reference thermometer reads 0.4 C"
+tools/probe-bench/bench.sh stop
+tools/probe-bench/bench.sh report
+```
+
+The report ranks each device in range by how much its payload changes. A Class A device is near the top. If the payload does not change with temperature, the device is Class B or Class C, and the readings are in the phone's HCI log.
+
+A session is raw data with real Bluetooth addresses. Do not commit it. Make the Golden Capture Bundle with `bbq-capture` or `bbq_scout.py`, which replace each address.
+
+## 6. Golden Capture Bundle Exit Gate
 
 Before repacking and returning a probe, verify your bundle passes `npm run validate:fixtures`:
 
