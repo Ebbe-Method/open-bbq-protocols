@@ -184,6 +184,23 @@ esp32_ble_tracker:
               if (uuid.len != ESP_UUID_LEN_16) continue;
               uint16_t cid = uuid.uuid.uuid16;
 
+              // First: an H5191 company id is bytes of its own address, so it can equal
+              // 0x05CD or another brand's id by chance. The service UUID decides.
+              if (passive_service == grill_box::GOVEE_H5191_SERVICE_UUID16) {
+                std::string h5191_proto;
+                if (grill_box::note_passive_mfg(address, cid, name, data.data, rssi, &h5191_proto,
+                                                passive_service)) {
+                  static uint32_t h5191_heard = 0;
+                  id(passive_packets).publish_state(++h5191_heard);
+                  if (id(usb_capture_mode).state) {
+                    std::string line = grill_box::format_usb_capture_line(
+                        h5191_proto, address, "ble_mfg", grill_box::hex_of(data.data), "", "", rssi);
+                    ESP_LOGI("capture", "%s", line.c_str());
+                  }
+                }
+                break;
+              }
+
               if (cid == 0x05CD) {
                 if (data.data.size() >= 20) {
                   if (id(use_hub).state && hub_idle && grill_box::hub_try()) {
@@ -205,8 +222,7 @@ esp32_ble_tracker:
               }
 
               std::string matched_proto;
-              if (grill_box::note_passive_mfg(address, cid, name, data.data, rssi, &matched_proto,
-                                              passive_service)) {
+              if (grill_box::note_passive_mfg(address, cid, name, data.data, rssi, &matched_proto)) {
                 static uint32_t passive_heard = 0;
                 id(passive_packets).publish_state(++passive_heard);
                 if (id(usb_capture_mode).state) {

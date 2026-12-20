@@ -416,3 +416,36 @@ describe('Govee H5191 (GoveeLife) passive single wireless probe decoder', () => 
     expect(goveeH5191Decoder.matches({ ...frame(ROOM), protocol: 'govee_h5055' })).toBe(false);
   });
 });
+
+describe('Govee H5191 dispatch when its company id equals another brand id', () => {
+  // The company id of an H5191 is bytes of its own address, so any value can occur.
+  const ROOM = '5541000201c83c040898ffffffff0834ffffffff';
+  const expected = [
+    { role: 'tip', tempC: 22, tempF: 71.6 },
+    { role: 'ambient', tempC: 21, tempF: 69.8 },
+  ];
+
+  for (const companyId of ['ec88', '88ec', '0301', '05cd', '09c7']) {
+    it(`resolves to govee_h5191 by service UUID with company id ${companyId} and no protocol hint`, () => {
+      const reading = decodeFrame({
+        address: '02:11:22:33:44:55',
+        transport: 'ble_mfg',
+        companyId,
+        serviceUuid: GOVEE_H5191_SERVICE_UUID,
+        rawHex: ROOM,
+      });
+      expect(reading?.protocol).toBe('govee_h5191');
+      expect(reading?.sensors).toEqual(expected);
+    });
+  }
+
+  it('leaves the other brands alone when the service UUID is absent', () => {
+    const chefIq = decodeFrame({
+      address: 'F2:FD:DD:B5:A1:B1',
+      transport: 'ble_mfg',
+      companyId: '05cd',
+      rawHex: '0150ed00e200e200e300e400e400ed003916',
+    });
+    expect(chefIq?.protocol).toBe('chefiq');
+  });
+});

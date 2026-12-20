@@ -98,11 +98,13 @@ export class ProtocolRegistry {
 }
 
 export const defaultDecoders: readonly ProtocolDecoder[] = [
+  // First: the H5191 company id is bytes of the unit's own address, so it can
+  // equal another brand's company id by chance. Its service UUID must win.
+  goveeH5191Decoder,
   chefIqDecoder,
   meaterDecoder,
   thermoProTp938Decoder,
   goveeH5055Decoder,
-  goveeH5191Decoder,
   inkbirdIbbqDecoder,
   combustionDecoder,
 ];
