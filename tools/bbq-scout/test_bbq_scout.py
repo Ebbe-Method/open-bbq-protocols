@@ -873,7 +873,7 @@ class TestBbqScoutBundleAndHelpers(unittest.TestCase):
         # Byte 0 is a counter (noise). Byte 2 flickers by one count (not noise).
         still = [frame("01aa10"), frame("40aa11"), frame("90aa10")]
         noisy = bbq_scout.noisy_byte_positions(still)
-        self.assertEqual(noisy, {"ble_mfg|1234|6": {0}})
+        self.assertEqual(noisy, {"1234|6": {0}})
 
         def sig(hex_bytes: str) -> dict:
             return bbq_scout.window_signature([frame(hex_bytes)])
@@ -885,6 +885,18 @@ class TestBbqScoutBundleAndHelpers(unittest.TestCase):
         self.assertTrue(bbq_scout.is_settled(steady, noisy))
         self.assertFalse(bbq_scout.is_settled(steady, {}))  # The counter is not known as noise.
         self.assertFalse(bbq_scout.is_settled([{}, {}, {}], noisy))
+
+        # One characteristic that arrives as notify, read, notify is one source,
+        # and a steady battery frame must not make a moving probe look still.
+        char = "7edda774-045e-4bbf-909b-45d1991a2876"
+        battery = {"transport": "gatt_read", "sourceId": bbq_scout.MEATER_BATTERY_CHAR_UUID, "rawHex": "0a00"}
+        moving = [
+            bbq_scout.window_signature([{"transport": t, "sourceId": char, "rawHex": raw}, battery])
+            for t, raw in (("gatt_notify", "10"), ("gatt_read", "30"), ("gatt_notify", "50"))
+        ]
+        self.assertEqual([len(m) for m in moving], [1, 1, 1])
+        self.assertFalse(bbq_scout.is_settled(moving))
+        self.assertFalse(bbq_scout.is_settled([sig("aa2010"), {"other|2": b"\x01"}, sig("aa2010")], noisy))
 
         windows = iter(["0150ff", "0240c0", "033080", "042010", "052011", "062010", "072010"])
         calls = []

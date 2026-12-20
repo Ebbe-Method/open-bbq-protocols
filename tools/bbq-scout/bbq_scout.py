@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import copy
 import datetime
 import hashlib
@@ -1110,33 +1111,7 @@ def menu_lines(options: list[str], cursor: int, unicode_ok: bool = True, fancy: 
     return lines
 
 
-def _read_key() -> str:
-    """Read one key press: 'up', 'down', 'enter', a digit, or ''."""
-    import os
-
-    if os.name == "nt":
-        import msvcrt  # type: ignore[import-not-found]
-
-        char = msvcrt.getwch()
-        if char in ("\x00", "\xe0"):
-            return {"H": "up", "P": "down"}.get(msvcrt.getwch(), "")
-    else:
-        import select
-        import termios
-        import tty
-
-        fd = sys.stdin.fileno()
-        saved = termios.tcgetattr(fd)
-        try:
-            tty.setcbreak(fd)
-            char = os.read(fd, 1).decode("utf-8", "ignore")
-            if char == "\x1b":
-                tail = ""
-                while len(tail) < 2 and select.select([fd], [], [], 0.05)[0]:
-                    tail += os.read(fd, 1).decode("utf-8", "ignore")
-                return {"[A": "up", "[B": "down", "OA": "up", "OB": "down"}.get(tail, "")
-        finally:
-            termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+def _decode_key(char: str) -> str:
     if char == "\x03":
         raise KeyboardInterrupt
     if char in ("\r", "\n"):
@@ -1146,6 +1121,53 @@ def _read_key() -> str:
     if char in ("j", "J"):
         return "down"
     return char if char.isdigit() else ""
+
+
+@contextlib.contextmanager
+def key_reader() -> Any:
+    """Yield a function that reads one key: 'up', 'down', 'enter', a digit, or ''.
+
+    The terminal stays in single-key mode for the whole menu and nothing is
+    flushed, so keys that arrive together (a pasted "12" and Enter) all count.
+    """
+    import os
+
+    if os.name == "nt":
+        import msvcrt  # type: ignore[import-not-found]
+
+        def read_windows() -> str:
+            char = msvcrt.getwch()
+            if char in ("\x00", "\xe0"):
+                return {"H": "up", "P": "down"}.get(msvcrt.getwch(), "")
+            return _decode_key(char)
+
+        yield read_windows
+        return
+
+    import select
+    import termios
+
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    mode = termios.tcgetattr(fd)
+    mode[3] &= ~(termios.ICANON | termios.ECHO)
+    mode[6][termios.VMIN] = 1
+    mode[6][termios.VTIME] = 0
+
+    def read_posix() -> str:
+        char = os.read(fd, 1).decode("utf-8", "ignore")
+        if char == "\x1b":
+            tail = ""
+            while len(tail) < 2 and select.select([fd], [], [], 0.05)[0]:
+                tail += os.read(fd, 1).decode("utf-8", "ignore")
+            return {"[A": "up", "[B": "down", "OA": "up", "OB": "down"}.get(tail, "")
+        return _decode_key(char)
+
+    termios.tcsetattr(fd, termios.TCSANOW, mode)
+    try:
+        yield read_posix
+    finally:
+        termios.tcsetattr(fd, termios.TCSANOW, saved)
 
 
 def keys_available() -> bool:
@@ -1170,11 +1192,12 @@ def select_option(
     tool uses arrow keys on a real terminal and a numbered prompt elsewhere.
     """
     default = min(max(default, 0), len(options) - 1)
-    if read_key is None and keys_available():
-        read_key = _read_key
-    if read_key is not None:
+    if read_key is not None or keys_available():
         try:
-            return _select_with_keys(title, options, default, read_key)
+            if read_key is not None:
+                return _select_with_keys(title, options, default, read_key)
+            with key_reader() as reader:
+                return _select_with_keys(title, options, default, reader)
         except KeyboardInterrupt:
             raise
         except Exception:
@@ -1339,7 +1362,9 @@ SETTLE_MAX_SECONDS = 120.0
 def frame_key(frame: dict[str, Any]) -> str:
     raw = str(frame.get("rawHex") or "")
     source = frame.get("companyId") or frame.get("sourceId") or frame.get("serviceUuid") or ""
-    return f"{frame.get('transport')}|{source}|{len(raw)}"
+    # No transport in the key: one characteristic can arrive as a notify in one
+    # window and as a read in the next, and it is still the same data source.
+    return f"{source}|{len(raw)}"
 
 
 def _frame_bytes(frame: dict[str, Any]) -> bytes:
@@ -1375,7 +1400,11 @@ def noisy_byte_positions(
 
 def window_signature(frames: list[dict[str, Any]]) -> dict[str, bytes]:
     """The last payload of each data source in one watch window."""
-    return {frame_key(frame): _frame_bytes(frame) for frame in frames if frame.get("rawHex")}
+    return {
+        frame_key(frame): _frame_bytes(frame)
+        for frame in frames
+        if frame.get("rawHex") and not is_battery_or_status_only_frame(frame)
+    }
 
 
 def is_settled(
@@ -1392,10 +1421,11 @@ def is_settled(
     if len(history) < windows:
         return False
     recent = history[-windows:]
-    keys = set(recent[0])
-    for signature in recent[1:]:
-        keys &= set(signature)
+    keys = set().union(*recent)
     if not keys:
+        return False
+    # A source that is missing from a window is unknown there, not still.
+    if any(key not in signature for signature in recent for key in keys):
         return False
     for key in keys:
         skip = (noisy or {}).get(key, set())
