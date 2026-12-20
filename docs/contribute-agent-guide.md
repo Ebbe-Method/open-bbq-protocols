@@ -64,13 +64,15 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 What the helper then asks, in order:
 
 1. **"Press Enter to start the Bluetooth scan."** On a Mac, a box can ask to let Terminal use Bluetooth. They click **Allow**. If they clicked Don't Allow, send them to System Settings, Privacy & Security, Bluetooth, and have them turn on Terminal, then run the command again.
-2. **A numbered list of nearby devices.** Help them find the probe: it often has the brand in its name or a `[Brand]` tag. If unsure, have them hold the probe against the computer and run the scan again; the right one has the RSSI number nearest to 0 (for example -40 beats -80). They type its number.
-3. **Brand, model, sensor count.** Brand and model come from the box. Sensor count is the number of temperature sensors in *one* probe: 1 for a simple probe, 2 for a tip plus an air sensor. For a base unit with wired probes, use the number of probe jacks.
-4. **Five kitchen steps** (see "The kitchen test" below). Steps 4 and 5 are optional; they type `skip` to pass one. At each step they press Enter, the helper records for 8 seconds, then asks for the temperature.
+2. **A list of nearby devices.** Help them find the probe: it often has the brand in its name or a `[Brand]` tag. If unsure, have them hold the probe against the computer and run the scan again; the right one has the RSSI number nearest to 0 (for example -40 beats -80). They move to it with the arrow keys and press Enter.
+3. **Brand, model, sensors, battery.** Each is a list to select from, not a box to type in. Every list has a "not sure", "skip" or "other" line. Only a brand or model that is not in the list is typed. Internal sensors are the ones in the food; the grill air (ambient) sensor is its own question.
+4. **Five kitchen steps** (see "The kitchen test" below). At each step they select **Record now** or **Skip this step** (steps 4 and 5 are optional). After the first step the helper first watches the data and waits, up to 2 minutes, until the temperature stops moving. Then it records for 8 seconds and asks for the temperature of each sensor.
 5. **Optional notes.** Suggest they note anything odd, for example "app showed 33 in ice water".
-6. **"Send this scrubbed file? [y/N]"** They type `y`. They get a receipt code such as `SCOUT-123456`. Have them save it.
+6. **"Send the scrubbed file?"** "Yes, send it now" is preselected, so Enter sends it. A green box that says **SENT** means the project has the capture and nothing more is needed. Under it are a receipt code and a private claim code (and link) that adds the capture to their Braai account. A red **NOT SENT** box means it did not go.
 
-If sending fails, the helper leaves a file named `bbq-probe-capture-<brand>-<model>.json` in the folder where they ran the command. They can upload it at <https://braai.ai/contribute> under the **1-Command Helper** tab, **Upload Saved JSON File**.
+How the lists work: on a normal terminal the arrow keys (or a typed number) move the marker and Enter selects. When there is no real terminal, for example when you run the helper for them, the helper prints numbered options and reads a typed number, and Enter takes the first or preselected option.
+
+If the box says NOT SENT, the helper has left a file named `bbq-probe-capture-<brand>-<model>.json` in the folder where they ran the command. They can upload it at <https://braai.ai/contribute> under the **1-Command Helper** tab, **Upload Saved JSON File**.
 
 ### Path B: the web page (Chrome or Edge on a computer)
 

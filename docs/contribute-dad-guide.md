@@ -99,10 +99,13 @@ On all computers:
 
 1. Put the probe right next to the computer.
 2. Find your probe in the Bluetooth scan list (the RSSI number nearest to 0 is often your probe).
-3. Type the number for your probe.
-4. Complete the four kitchen test steps below.
-5. Type `y` at the end to send the scrubbed file directly.
-6. Or upload the saved `.json` file at [https://braai.ai/contribute](https://braai.ai/contribute).
+3. Select your probe with the arrow keys and push Enter.
+4. Answer the other questions the same way.
+5. Complete the four kitchen test steps below.
+6. Select **Record now** in each step, and the helper records when the temperature stops.
+7. Select **Yes, send it now** at the end.
+8. Look for the green **SENT** box, which tells you that you are done.
+9. Upload the saved `.json` file at [https://braai.ai/contribute](https://braai.ai/contribute) only if the box says **NOT SENT**.
 
 ---
 
