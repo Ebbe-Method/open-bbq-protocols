@@ -800,6 +800,35 @@ def choose_protocol_class(
     return "B" if gatt_connected else "A"
 
 
+def parse_sensor_count(raw: str) -> tuple[int, bool]:
+    """Return (internal sensor count, whether the person knew it).
+
+    An empty or unclear answer means "not sure". The count is then 1, and the
+    capture notes say that it is a guess, so a reviewer checks it in the data.
+    """
+    text = (raw or "").strip()
+    if text.isdigit() and 1 <= int(text) <= 15:
+        return int(text), True
+    return 1, False
+
+
+def parse_ambient_answer(raw: str) -> str:
+    """Return "yes", "no" or "not sure" for the ambient sensor question."""
+    text = (raw or "").strip().lower()
+    if text in ("y", "yes"):
+        return "yes"
+    if text in ("n", "no"):
+        return "no"
+    return "not sure"
+
+
+def sensor_summary_note(sensor_count: int, count_known: bool, ambient: str) -> str:
+    """One line for the capture notes that separates internal and ambient sensors."""
+    internal = sensor_count - 1 if ambient == "yes" else sensor_count
+    internal_text = str(internal) if count_known else "not sure"
+    return f"Internal sensors: {internal_text}. Ambient sensor: {ambient}."
+
+
 def build_claim_url(claim_code: str) -> str | None:
     """Link that adds an uploaded capture to the person's Braai account.
 
@@ -1125,8 +1154,16 @@ async def run_interactive(args: argparse.Namespace) -> int:
     default_model = dis_info.get("model") or (profile["models"][0] if profile else selected["name"])
     brand = input(f"Type probe brand [{default_brand or 'Example: MEATER'}]: ").strip() or default_brand or "Unknown"
     model = input(f"Type probe model [{default_model or 'Example: MEATER+'}]: ").strip() or default_model or "Unknown"
-    sensor_count_raw = input("Type sensor count on one probe [2]: ").strip()
-    sensor_count = int(sensor_count_raw) if sensor_count_raw.isdigit() and int(sensor_count_raw) >= 1 else 2
+    print("\nHow many temperature sensors does one probe have?")
+    print("Internal sensors measure the food. An ambient sensor measures the grill air.")
+    sensor_count, sensor_count_known = parse_sensor_count(
+        input("Type the number of internal sensors, or press Enter if you do not know: ")
+    )
+    ambient_answer = parse_ambient_answer(
+        input("Does the probe also measure the grill air temperature? [y/n, Enter = not sure]: ")
+    )
+    if ambient_answer == "yes":
+        sensor_count += 1
 
     has_broadcast_payload = bool(selected["manufacturerData"] or selected["serviceData"])
     protocol_class = choose_protocol_class(
@@ -1223,6 +1260,14 @@ async def run_interactive(args: argparse.Namespace) -> int:
                 pass
 
     user_notes = input("\nType optional notes, or press Enter: ").strip()
+    user_notes = " ".join(
+        part
+        for part in (
+            user_notes,
+            sensor_summary_note(sensor_count, sensor_count_known, ambient_answer),
+        )
+        if part
+    )
     bundle = build_capture_bundle(
         brand=brand,
         model=model,

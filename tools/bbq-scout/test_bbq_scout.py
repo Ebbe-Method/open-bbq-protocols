@@ -700,6 +700,23 @@ class TestBbqScoutBundleAndHelpers(unittest.TestCase):
         self.assertEqual(choose(None, False, True, mode="connect"), "A")
         self.assertEqual(bbq_scout.build_arg_parser().parse_args([]).mode, "auto")
 
+    def test_sensor_questions_accept_not_sure_and_split_internal_from_ambient(self) -> None:
+        self.assertEqual(bbq_scout.parse_sensor_count("5"), (5, True))
+        self.assertEqual(bbq_scout.parse_sensor_count(""), (1, False))
+        self.assertEqual(bbq_scout.parse_sensor_count("lots"), (1, False))
+        self.assertEqual(bbq_scout.parse_sensor_count("99"), (1, False))
+        self.assertEqual(bbq_scout.parse_ambient_answer("Y"), "yes")
+        self.assertEqual(bbq_scout.parse_ambient_answer("no"), "no")
+        self.assertEqual(bbq_scout.parse_ambient_answer(""), "not sure")
+        self.assertEqual(
+            bbq_scout.sensor_summary_note(6, True, "yes"),
+            "Internal sensors: 5. Ambient sensor: yes.",
+        )
+        self.assertEqual(
+            bbq_scout.sensor_summary_note(1, False, "not sure"),
+            "Internal sensors: not sure. Ambient sensor: not sure.",
+        )
+
     def test_claim_url_only_for_a_real_receipt_code(self) -> None:
         self.assertEqual(
             bbq_scout.build_claim_url("SCOUT-ABC234"),
