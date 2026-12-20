@@ -704,6 +704,7 @@ def post_capture_bundle(submit_url: str, bundle: dict[str, Any], timeout: int = 
                 "ok": 200 <= resp.status < 300,
                 "status": resp.status,
                 "receiptCode": data.get("receiptCode"),
+                "claimCode": data.get("claimCode"),
                 "githubIssueUrl": data.get("githubIssueUrl"),
             }
     except urllib.error.HTTPError as err:
@@ -727,6 +728,223 @@ def _import_bleak() -> tuple[Any, Any]:
         print("Or run: uvx --with bleak python3 bbq_scout.py")
         sys.exit(1)
     return BleakClient, BleakScanner
+
+
+# Company IDs of phones, watches, computers and earbuds. A probe never uses these.
+NOT_A_PROBE_COMPANY_IDS: frozenset[str] = frozenset(
+    {
+        "004c",  # Apple
+        "0006",  # Microsoft
+        "0075",  # Samsung
+        "00e0",  # Google
+        "0087",  # Garmin
+    }
+)
+
+CLAIM_URL_PREFIX = "https://braai.ai/contribute?claim="
+
+
+def is_probably_not_a_probe(item: dict[str, Any]) -> bool:
+    """True for a device that sends only phone, watch or computer company IDs."""
+    if item.get("hintMatch") or item.get("profile"):
+        return False
+    cids = {c.lower() for c in (item.get("manufacturerData") or {}).keys()}
+    return bool(cids) and cids <= NOT_A_PROBE_COMPANY_IDS
+
+
+def device_sort_key(item: dict[str, Any]) -> tuple[int, int]:
+    """Order the device list: hint match, known probe, unknown, then phones and computers."""
+    if item.get("hintMatch"):
+        rank = 0
+    elif item.get("profile"):
+        rank = 1
+    elif is_probably_not_a_probe(item):
+        rank = 3
+    else:
+        rank = 2
+    return (rank, -int(item.get("rssi", -127)))
+
+
+def device_list_tag(item: dict[str, Any]) -> str:
+    """Short label that tells the person what a device in the list is."""
+    if item.get("hintMatch"):
+        return " [MATCH]"
+    profile = item.get("profile")
+    if profile:
+        return f" [{profile['brand']}]"
+    if is_probably_not_a_probe(item):
+        return " (phone, watch, or computer)"
+    return " (possible probe)"
+
+
+def choose_protocol_class(
+    profile: dict[str, Any] | None,
+    gatt_connected: bool,
+    has_broadcast_payload: bool,
+    mode: str = "auto",
+) -> str:
+    """Pick how to record a probe.
+
+    A known profile decides. An unknown probe that already broadcasts data is
+    recorded from its broadcasts ("A"), because a probe often stops its
+    broadcasts while a computer holds a connection to it. `mode` overrides this.
+    """
+    if mode == "broadcast":
+        return "A"
+    if mode == "connect":
+        return "B" if gatt_connected else "A"
+    if profile and profile.get("protocolClass") in ("A", "B", "C"):
+        return str(profile["protocolClass"])
+    if has_broadcast_payload:
+        return "A"
+    return "B" if gatt_connected else "A"
+
+
+def _parse_one_temperature(raw: str) -> tuple[float | None, str | None]:
+    """Parse one typed temperature. Returns (value, unit or None)."""
+    text = (raw or "").strip()
+    unit = None
+    match = re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*°?\s*([FfCc])?", text)
+    if not match:
+        return None, None
+    if match.group(2):
+        unit = match.group(2).upper()
+    return round(float(match.group(1)), 1), unit
+
+
+def sensor_slots(internal_count: int, count_known: bool, ambient: str, default_role: str) -> list[tuple[str, str]]:
+    """Return (role key, label) for each temperature the tool asks for, in order.
+
+    Internal sensors come first. The ambient sensor is always its own question.
+    """
+    slots: list[tuple[str, str]] = []
+    if internal_count <= 1:
+        slots.append((default_role or "tip", "Internal sensor (in the food)"))
+    else:
+        for index in range(1, internal_count + 1):
+            slots.append((f"internal{index}", f"Internal sensor {index} of {internal_count}"))
+    if ambient in ("yes", "not sure"):
+        slots.append(("ambient", "Ambient sensor (grill air)"))
+    return slots
+
+
+def ask_reference_temperatures(
+    slots: list[tuple[str, str]],
+    ask: Any = input,
+    say: Any = print,
+) -> tuple[dict[str, float], str]:
+    """Ask for one temperature per sensor, then let the person check and edit.
+
+    Enter skips a sensor. "b" goes back one sensor. After the last sensor the
+    tool shows all values: Enter keeps them, a sensor number edits that one.
+    """
+    values: dict[str, float] = {}
+    unit = "F"
+
+    def ask_one(index: int) -> str:
+        role, label = slots[index]
+        raw = str(ask(f"  {label}: ")).strip()
+        nonlocal unit
+        if raw.lower() == "b":
+            return "back"
+        if not raw:
+            values.pop(role, None)
+            return "next"
+        value, typed_unit = _parse_one_temperature(raw)
+        if value is None:
+            say("  Type a number, for example 72.5. Press Enter to skip.")
+            return "again"
+        values[role] = value
+        if typed_unit:
+            unit = typed_unit
+        return "next"
+
+    say("Type the temperature that your probe app shows for each sensor.")
+    say("Press Enter to skip a sensor. Type b to go back.")
+    index = 0
+    while index < len(slots):
+        outcome = ask_one(index)
+        if outcome == "back":
+            index = max(0, index - 1)
+        elif outcome == "next":
+            index += 1
+
+    while True:
+        summary = ", ".join(
+            f"{number}. {label}: {values[role] if role in values else 'skipped'}"
+            for number, (role, label) in enumerate(slots, start=1)
+        )
+        say(f"  You typed: {summary}")
+        choice = str(ask("  Press Enter to keep these. Type a sensor number to change it: ")).strip()
+        if not choice:
+            break
+        if choice.isdigit() and 1 <= int(choice) <= len(slots):
+            while ask_one(int(choice) - 1) == "again":
+                pass
+        else:
+            say("  Type a number from the list, or press Enter.")
+    return dict(values), unit
+
+
+def parse_battery_level(raw: str) -> int | None:
+    """Turn what a probe app shows into a percent, or None when skipped.
+
+    Accepts a percent ("80", "80%") or bars ("3/4", "3 of 4"), because some
+    apps show only bars.
+    """
+    text = (raw or "").strip().lower().replace("%", "")
+    if not text:
+        return None
+    bars = re.fullmatch(r"(\d+)\s*(?:/|of)\s*(\d+)(?:\s*bars?)?", text)
+    if bars:
+        filled, total = int(bars.group(1)), int(bars.group(2))
+        if total < 1 or filled > total:
+            return None
+        return round(100 * filled / total)
+    if text.isdigit() and 0 <= int(text) <= 100:
+        return int(text)
+    return None
+
+
+def parse_sensor_count(raw: str) -> tuple[int, bool]:
+    """Return (internal sensor count, whether the person knew it).
+
+    An empty or unclear answer means "not sure". The count is then 1, and the
+    capture notes say that it is a guess, so a reviewer checks it in the data.
+    """
+    text = (raw or "").strip()
+    if text.isdigit() and 1 <= int(text) <= 15:
+        return int(text), True
+    return 1, False
+
+
+def parse_ambient_answer(raw: str) -> str:
+    """Return "yes", "no" or "not sure" for the ambient sensor question."""
+    text = (raw or "").strip().lower()
+    if text in ("y", "yes"):
+        return "yes"
+    if text in ("n", "no"):
+        return "no"
+    return "not sure"
+
+
+def sensor_summary_note(sensor_count: int, count_known: bool, ambient: str) -> str:
+    """One line for the capture notes that separates internal and ambient sensors."""
+    internal = sensor_count - 1 if ambient == "yes" else sensor_count
+    internal_text = str(internal) if count_known else "not sure"
+    return f"Internal sensors: {internal_text}. Ambient sensor: {ambient}."
+
+
+def build_claim_url(claim_code: str) -> str | None:
+    """Link that adds an uploaded capture to the person's Braai account.
+
+    A claim code is the receipt code plus a private key that the server gives
+    only to the sender. The receipt code alone can be public, so it is not
+    proof of who sent a capture.
+    """
+    if not re.fullmatch(r"SCOUT-[A-Z0-9]{6}(-[A-Z0-9]{16})?", claim_code or ""):
+        return None
+    return f"{CLAIM_URL_PREFIX}{claim_code}"
 
 
 async def scan_ble_devices(
@@ -777,12 +995,7 @@ async def scan_ble_devices(
             }
         )
 
-    results.sort(
-        key=lambda item: (
-            0 if item["hintMatch"] else (1 if item["profile"] else 2),
-            -int(item["rssi"]),
-        )
-    )
+    results.sort(key=device_sort_key)
     return results
 
 
@@ -1009,6 +1222,8 @@ async def run_interactive(args: argparse.Namespace) -> int:
     for line in PRIVACY_NOTICE:
         print(line)
     print("\nTurn on your probe and keep it near this computer.")
+    print("Wake the probe the way its manual says. Example: press the power button one time.")
+    print("Do not pair the probe in the Bluetooth settings of this computer.")
     print("Close the probe phone app before you start.")
     input("Press Enter to start the Bluetooth scan: ")
 
@@ -1020,13 +1235,12 @@ async def run_interactive(args: argparse.Namespace) -> int:
     print("\nNearby Bluetooth devices:")
     shown = devices[:20]
     for idx, item in enumerate(shown, start=1):
-        tag = ""
-        if item["hintMatch"]:
-            tag = " [MATCH]"
-        elif item["profile"]:
-            tag = f" [{item['profile']['brand']}]"
+        tag = device_list_tag(item)
         cids = ",".join(item["manufacturerData"].keys()) or "-"
         print(f"  {idx:2d}. {item['name']}{tag}  RSSI {item['rssi']} dBm  CompanyID {cids}")
+
+    print("\nYour probe is near the top of this list.")
+    print("A probe next to this computer shows an RSSI number near -30.")
 
     while True:
         choice = input("\nType the number for your probe: ").strip()
@@ -1036,7 +1250,7 @@ async def run_interactive(args: argparse.Namespace) -> int:
         print("Type a valid number from the list.")
 
     profile = selected["profile"]
-    print("\nConnect to the probe and read its Bluetooth table...")
+    print("\nThe tool now reads the probe. You do nothing. Wait about 20 seconds...")
     gatt_tree, dis_info, client = await inspect_gatt_tree(selected["device"], args.salt)
 
     if gatt_tree is not None:
@@ -1048,12 +1262,34 @@ async def run_interactive(args: argparse.Namespace) -> int:
     default_model = dis_info.get("model") or (profile["models"][0] if profile else selected["name"])
     brand = input(f"Type probe brand [{default_brand or 'Example: MEATER'}]: ").strip() or default_brand or "Unknown"
     model = input(f"Type probe model [{default_model or 'Example: MEATER+'}]: ").strip() or default_model or "Unknown"
-    sensor_count_raw = input("Type sensor count on one probe [2]: ").strip()
-    sensor_count = int(sensor_count_raw) if sensor_count_raw.isdigit() and int(sensor_count_raw) >= 1 else 2
+    print("\nHow many temperature sensors does one probe have?")
+    print("Internal sensors measure the food. An ambient sensor measures the grill air.")
+    sensor_count, sensor_count_known = parse_sensor_count(
+        input("Type the number of internal sensors, or press Enter if you do not know: ")
+    )
+    ambient_answer = parse_ambient_answer(
+        input("Does the probe also measure the grill air temperature? [y/n, Enter = not sure]: ")
+    )
+    if ambient_answer == "yes":
+        sensor_count += 1
 
-    protocol_class = "B" if gatt_tree is not None else "A"
-    if profile and profile.get("protocolClass") in ("A", "B", "C"):
-        protocol_class = profile["protocolClass"]
+    has_broadcast_payload = bool(selected["manufacturerData"] or selected["serviceData"])
+    protocol_class = choose_protocol_class(
+        profile,
+        gatt_connected=gatt_tree is not None,
+        has_broadcast_payload=has_broadcast_payload,
+        mode=args.mode,
+    )
+    if protocol_class == "A":
+        print("Record the data that the probe broadcasts.")
+    else:
+        print("Record the data over the Bluetooth connection.")
+
+    # Ask for the battery level one time only, not in each step.
+    print("\nWhat battery level does the probe app show? The tool asks this one time.")
+    stated_battery_pct = parse_battery_level(
+        input("Type a percent (80) or bars (3/4), or press Enter to skip: ")
+    )
 
     if protocol_class == "A" and client is not None and client.is_connected:
         # Disconnect GATT so Class A probes resume broadcasting passive BLE advertisements
@@ -1113,12 +1349,18 @@ async def run_interactive(args: argparse.Namespace) -> int:
                 print("No data arrived in this step.")
                 continue
 
-            temp_input = input(
-                f"Type the temperature your probe app shows (example: {prompt_example}): "
-            ).strip()
-            sensors_map, unit = parse_reference_temperatures(temp_input, default_role=default_role)
-            batt_input = input("Type battery percent if shown, or press Enter: ").strip()
-            battery_pct = int(batt_input) if batt_input.isdigit() and 0 <= int(batt_input) <= 100 else dis_info.get("batteryPct")
+            if profile and profile.get("promptExample"):
+                # A known probe has its own sensor names. Keep its one-line entry.
+                temp_input = input(
+                    f"Type the temperature your probe app shows (example: {prompt_example}): "
+                ).strip()
+                sensors_map, unit = parse_reference_temperatures(temp_input, default_role=default_role)
+            else:
+                internal_count = sensor_count - 1 if ambient_answer == "yes" else sensor_count
+                sensors_map, unit = ask_reference_temperatures(
+                    sensor_slots(internal_count, sensor_count_known, ambient_answer, default_role)
+                )
+            battery_pct = stated_battery_pct if stated_battery_pct is not None else dis_info.get("batteryPct")
 
             stage_samples = build_stage_samples(
                 unique_frames,
@@ -1138,6 +1380,14 @@ async def run_interactive(args: argparse.Namespace) -> int:
                 pass
 
     user_notes = input("\nType optional notes, or press Enter: ").strip()
+    user_notes = " ".join(
+        part
+        for part in (
+            user_notes,
+            sensor_summary_note(sensor_count, sensor_count_known, ambient_answer),
+        )
+        if part
+    )
     bundle = build_capture_bundle(
         brand=brand,
         model=model,
@@ -1159,7 +1409,9 @@ async def run_interactive(args: argparse.Namespace) -> int:
         else Path(f"bbq-probe-capture-{slugify(brand)}-{slugify(model)}.json")
     )
     out_path.write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
-    print(f"\nSaved scrubbed file: {out_path}")
+    out_path = out_path.resolve()
+    print("\nSaved scrubbed file:")
+    print(f"  {out_path}")
     print("Privacy check complete. Real device IDs and personal text do not appear in this file.")
 
     submit_url = args.submit_url or DEFAULT_SUBMIT_URL
@@ -1170,6 +1422,13 @@ async def run_interactive(args: argparse.Namespace) -> int:
         if result.get("ok"):
             receipt = result.get("receiptCode") or "SAVED"
             print(f"Upload complete. Receipt code: {receipt}")
+            print("You are done. The project has your capture.")
+            print("You do not need to do the steps on the website again.")
+            claim_url = build_claim_url(str(result.get("claimCode") or receipt))
+            if claim_url:
+                print("Optional: open this link to add the capture to your Braai account.")
+                print(f"  {claim_url}")
+                print("Keep this link private. It proves that the capture is yours.")
             if result.get("githubIssueUrl"):
                 print(f"Issue link: {result['githubIssueUrl']}")
         else:
@@ -1198,6 +1457,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=float,
         default=10.0,
         help="Bluetooth scan length in seconds (default: 10)",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("auto", "broadcast", "connect"),
+        default="auto",
+        help="How to record: auto, broadcast (listen only), or connect (default: auto)",
     )
     parser.add_argument(
         "--salt",

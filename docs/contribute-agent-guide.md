@@ -121,6 +121,8 @@ A dome or grill gauge that cannot go in water: skip steps 2 to 5. Record room te
 | `curl: command not found`, or errors about `-fsSL` or `&&` on Windows | They pasted the Mac line into PowerShell. Use the Windows line. |
 | "No Bluetooth devices appeared" | Turn on the computer's Bluetooth. On a Mac, allow Terminal to use Bluetooth. Wake the probe (take it out of its charger). Run again. |
 | The probe is not in the list | Close the maker's app on every phone nearby. Take the probe out of its charger. Move it next to the computer. Add `--scan-seconds 25` to the end of the command. |
+| The person cannot tell which entry is the probe | Entries are marked. `[MATCH]` or a brand name such as `[MEATER]` is a known probe. `(possible probe)` is an unknown device, and a new probe is one of these. `(phone, watch, or computer)` is never the probe. A probe next to the computer shows an RSSI number near -30. Many probes show `(No Name)` on a Mac. |
+| A step prints "No data arrived in this step." | Run the command again and add `--mode broadcast` to the end. If that also records nothing, add `--mode connect` instead. |
 | "Direct connection did not open. Use passive broadcast mode." | Normal for broadcast-only probes. Continue. |
 | "No data arrived in this step." | Some probes send nothing until their own app wakes them. Open the maker's app for a few seconds, close it fully, and repeat the step. If it still fails, finish the other steps and send anyway. Tell them to write "no data in step N" in the notes. |
 | Upload failed | The saved `.json` file is still on the computer. Upload it at <https://braai.ai/contribute>. |
@@ -138,3 +140,5 @@ Everything is cleaned on their own device before it is sent. The Bluetooth addre
 4. If they have another probe, start again from "Pick a path".
 
 If they also write code and want to open a pull request themselves, point them to [`CONTRIBUTING.md`](../CONTRIBUTING.md).
+
+After the upload, the helper prints a link that starts with `https://braai.ai/contribute?claim=`. The link is optional. It adds the capture to the person's Braai account after they sign in. The link holds a private key, so tell the person not to share it. After the upload the person is done: they do not repeat the steps on the website.
