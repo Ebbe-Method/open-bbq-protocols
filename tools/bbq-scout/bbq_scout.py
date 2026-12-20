@@ -155,7 +155,7 @@ BENCH_STAGES: tuple[dict[str, Any], ...] = (
         "instructions": (
             "Put the clean probe on a dry kitchen counter.",
             "Wait 30 seconds until the probe temperature stops.",
-            "Press Enter to record data for 8 seconds.",
+            "Then select Record now.",
         ),
     },
     {
@@ -167,8 +167,7 @@ BENCH_STAGES: tuple[dict[str, Any], ...] = (
             "Fill a glass with ice and cold water.",
             "Put the metal tip into the ice water.",
             "Keep any wire plug dry above the water.",
-            "Wait 45 seconds.",
-            "Press Enter to record data.",
+            "Then select Record now. The tool waits until the temperature stops.",
         ),
     },
     {
@@ -180,8 +179,7 @@ BENCH_STAGES: tuple[dict[str, Any], ...] = (
             "WARNING: Do not heat the metal tip above 195 F (90 C).",
             "Fill a mug with hot tap water or warm kettle water (150 F to 185 F).",
             "Put the metal tip into the hot water.",
-            "Wait 45 seconds.",
-            "Press Enter to record data.",
+            "Then select Record now. The tool waits until the temperature stops.",
         ),
     },
     {
@@ -192,7 +190,7 @@ BENCH_STAGES: tuple[dict[str, Any], ...] = (
         "instructions": (
             "Put only the metal tip into cool water.",
             "Keep the back handle in warm dry air.",
-            "Press Enter to record data, or type skip.",
+            "Select Record now, or select Skip.",
         ),
     },
     {
@@ -204,7 +202,7 @@ BENCH_STAGES: tuple[dict[str, Any], ...] = (
             "Remove the probe from water.",
             "Dry the probe with a clean towel.",
             "Put the probe into its charger, or unplug one wire sensor.",
-            "Press Enter to record data, or type skip.",
+            "Select Record now, or select Skip.",
         ),
     },
 )
@@ -956,6 +954,7 @@ SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇",
 SPINNER_FRAMES_ASCII = ("|", "/", "-", "\\")
 FLAME = "38;5;208"
 GREEN = "32"
+RED = "31"
 DIM = "2"
 BOLD = "1"
 
@@ -1040,6 +1039,394 @@ async def with_progress(awaitable: Any, label: str, total: float | None = None) 
     took = time.monotonic() - started
     print(style(f"{mark} {label}", GREEN, True) + style(f" ({took:.0f}s)", DIM, True))
     return result
+
+
+# ---------------------------------------------------------------------------
+# Choices: the person selects an answer from a list and does not type it.
+# With a real terminal the arrow keys move a marker. Without one (a pipe, an
+# AI agent, NO_COLOR) the tool prints numbers and reads one line.
+# ---------------------------------------------------------------------------
+
+PROBE_BRANDS: dict[str, tuple[str, ...]] = {
+    "Chef iQ": ("iQ Sense (1 probe)", "iQ Sense (2 probes)", "iQ Sense (3 probes)", "iQ Sense (4 probes with hub)"),
+    "ChefsTemp": ("ProTemp S1", "ProTemp Plus", "ProTemp 2 Plus", "Quad XPro", "Breezo Fan"),
+    "Combustion Inc.": ("Predictive Thermometer", "Giant Grill Gauge"),
+    "FireBoard": ("FireBoard 2", "FireBoard 2 Drive", "FireBoard 2 Pro", "FireBoard Pulse", "FireBoard Spark"),
+    "Govee": ("H5191", "H5192", "GoveeLife Wireless Meat Thermometer (4 probes)", "H5055", "H5181", "H5182", "H5183", "H5184", "H5185", "H5198"),
+    "Inkbird": ("INT-11P-B", "INT-11S-B", "INT-11I-B", "INT-11C-B", "INT-12-BW", "INT-12E-BW", "INT-14-BW", "INT-14S-BW", "INT-21-B", "INT-31-BW", "INT-33-BW", "IBT-2X", "IBT-4XS", "IBT-6XS", "IBBQ-4BW", "IBBQ-4T", "ISC-027BW Fan Controller"),
+    "Maverick": ("ET-735", "Stake"),
+    "MEATER": ("MEATER (Original)", "MEATER+", "MEATER SE", "MEATER Block", "MEATER 2 Plus", "MEATER Pro", "MEATER Pro Duo", "MEATER Pro XL"),
+    "The MeatStick": ("MeatStick (Original)", "MeatStick X", "MeatStick Mini", "MeatStick Mini X", "MeatStick 4X", "MeatStick Chef X", "MeatStick V", "Blow Fan"),
+    "ThermoMaven": ("G1", "G2", "G4", "P1", "P2", "P2 Lite", "P4"),
+    "ThermoPro": ("TempSpike TP960", "TempSpike Twin TP962", "TempSpike Plus TP970", "TempSpike Plus Twin TP972", "TempSpike Pro TP980", "TP938 Grill Gauge", "TP920", "TP25", "TP930"),
+    "ThermoWorks": ("RFX Meat", "Signals", "Smoke", "Smoke X2", "Smoke X4", "BlueDOT"),
+    "Typhur": ("Sync One", "Sync One Pro", "Sync Dual", "Sync Dual Pro", "Sync Quad", "Sync Gold Dual", "Sync Gold Quad"),
+    "Tappecue": ("AirProbe3", "Touch", "Mini", "Cruise Control"),
+    "Weber": ("iGrill Mini", "iGrill 2", "iGrill 3", "Weber Connect Smart Grilling Hub"),
+}
+OTHER_BRAND = "Other brand (type the name)"
+OTHER_MODEL = "Other model (type the name)"
+MENU_HEIGHT = 10
+
+
+def menu_step(cursor: int, key: str, count: int, digits: str = "") -> tuple[int, str, bool]:
+    """Apply one key to a menu. Returns (cursor, typed digits, done)."""
+    if key == "enter":
+        return cursor, "", True
+    if key == "up":
+        return (cursor - 1) % count, "", False
+    if key == "down":
+        return (cursor + 1) % count, "", False
+    if key.isdigit():
+        for candidate in (digits + key, key):
+            if candidate.isdigit() and 1 <= int(candidate) <= count:
+                return int(candidate) - 1, candidate, False
+    return cursor, digits, False
+
+
+def menu_window(cursor: int, count: int, height: int = MENU_HEIGHT) -> tuple[int, int]:
+    """First and last+1 option to draw, so the marker stays on screen."""
+    if count <= height:
+        return 0, count
+    top = min(max(0, cursor - height // 2), count - height)
+    return top, top + height
+
+
+def menu_lines(options: list[str], cursor: int, unicode_ok: bool = True, fancy: bool = True) -> list[str]:
+    top, bottom = menu_window(cursor, len(options))
+    marker = "›" if unicode_ok else ">"
+    lines = []
+    for index in range(top, bottom):
+        text = f"{index + 1:2d}. {options[index]}"
+        if index == cursor:
+            lines.append(style(f" {marker} {text}", f"{BOLD};{FLAME}", fancy))
+        else:
+            lines.append(f"   {text}")
+    more = len(options) - bottom
+    hint = "Arrow keys or a number, then Enter."
+    if len(options) > MENU_HEIGHT:
+        hint += f" {more} more below." if more > 0 else " End of list."
+    lines.append(style(f"   {hint}", DIM, fancy))
+    return lines
+
+
+def _read_key() -> str:
+    """Read one key press: 'up', 'down', 'enter', a digit, or ''."""
+    import os
+
+    if os.name == "nt":
+        import msvcrt  # type: ignore[import-not-found]
+
+        char = msvcrt.getwch()
+        if char in ("\x00", "\xe0"):
+            return {"H": "up", "P": "down"}.get(msvcrt.getwch(), "")
+    else:
+        import select
+        import termios
+        import tty
+
+        fd = sys.stdin.fileno()
+        saved = termios.tcgetattr(fd)
+        try:
+            tty.setcbreak(fd)
+            char = os.read(fd, 1).decode("utf-8", "ignore")
+            if char == "\x1b":
+                tail = ""
+                while len(tail) < 2 and select.select([fd], [], [], 0.05)[0]:
+                    tail += os.read(fd, 1).decode("utf-8", "ignore")
+                return {"[A": "up", "[B": "down", "OA": "up", "OB": "down"}.get(tail, "")
+        finally:
+            termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+    if char == "\x03":
+        raise KeyboardInterrupt
+    if char in ("\r", "\n"):
+        return "enter"
+    if char in ("k", "K"):
+        return "up"
+    if char in ("j", "J"):
+        return "down"
+    return char if char.isdigit() else ""
+
+
+def keys_available() -> bool:
+    """True when the tool can read single key presses from a real terminal."""
+    try:
+        return bool(sys.stdin.isatty()) and terminal_is_fancy()
+    except Exception:
+        return False
+
+
+def select_option(
+    title: str,
+    options: list[str],
+    default: int = 0,
+    ask: Any = input,
+    say: Any = print,
+    read_key: Any = None,
+) -> int:
+    """Let the person select one option. Returns its index.
+
+    `read_key` forces the arrow-key menu (tests pass a fake). Without it the
+    tool uses arrow keys on a real terminal and a numbered prompt elsewhere.
+    """
+    default = min(max(default, 0), len(options) - 1)
+    if read_key is None and keys_available():
+        read_key = _read_key
+    if read_key is not None:
+        try:
+            return _select_with_keys(title, options, default, read_key)
+        except KeyboardInterrupt:
+            raise
+        except Exception:
+            pass  # A terminal that cannot do this still gets the numbered prompt.
+
+    say(title)
+    for number, option in enumerate(options, start=1):
+        say(f"  {number:2d}. {option}")
+    while True:
+        raw = str(ask(f"Type a number, or press Enter for {default + 1}: ")).strip()
+        if not raw:
+            return default
+        if raw.isdigit() and 1 <= int(raw) <= len(options):
+            return int(raw) - 1
+        say("Type a number from the list.")
+
+
+def _select_with_keys(title: str, options: list[str], default: int, read_key: Any) -> int:
+    unicode_ok = terminal_supports_unicode()
+    out = sys.stdout
+    out.write(style(title, BOLD, True) + "\n")
+    cursor, digits, drawn = default, "", 0
+    while True:
+        lines = menu_lines(options, cursor, unicode_ok)
+        if drawn:
+            out.write(f"\x1b[{drawn}A")
+        for line in lines:
+            out.write("\r\x1b[2K" + line + "\n")
+        out.flush()
+        drawn = len(lines)
+        cursor, digits, done = menu_step(cursor, read_key(), len(options), digits)
+        if done:
+            break
+    # Replace the list with one line that shows the answer.
+    out.write(f"\x1b[{drawn}A\x1b[J")
+    mark = "✓" if unicode_ok else "OK"
+    out.write(style(f" {mark} {options[cursor]}", GREEN, True) + "\n")
+    out.flush()
+    return cursor
+
+
+def choose_brand_and_model(
+    default_brand: str,
+    default_model: str,
+    select: Any = select_option,
+    ask: Any = input,
+) -> tuple[str, str]:
+    """Select the brand, then the model. Typing is only for a name not in the lists."""
+    brands = sorted(PROBE_BRANDS, key=str.lower)
+    known = {name.lower(): name for name in brands}
+    guess = known.get((default_brand or "").strip().lower())
+    brand_options = list(brands)
+    if default_brand and not guess:
+        brand_options.insert(0, f"{default_brand} (found on the probe)")
+    brand_options.append(OTHER_BRAND)
+    start = brand_options.index(guess) if guess else 0
+    picked = brand_options[select("What brand is the probe?", brand_options, start)]
+    if picked == OTHER_BRAND:
+        brand = str(ask("Type the brand name from the box: ")).strip() or default_brand or "Unknown"
+    elif picked.endswith(" (found on the probe)"):
+        brand = default_brand
+    else:
+        brand = picked
+
+    model_options = list(PROBE_BRANDS.get(brand, ()))
+    found = f"{default_model} (found on the probe)"
+    if default_model and default_model not in model_options and default_model != "(No Name)":
+        model_options.insert(0, found)
+    model_options.append(OTHER_MODEL)
+    start = model_options.index(default_model) if default_model in model_options else 0
+    picked = model_options[select("What model is it?", model_options, start)]
+    if picked == OTHER_MODEL:
+        model = str(ask("Type the model name from the box: ")).strip() or default_model or "Unknown"
+    elif picked == found:
+        model = default_model
+    else:
+        model = picked
+    return brand, model
+
+
+SENSOR_COUNT_OPTIONS = ["I am not sure", "1", "2", "3", "4", "5", "6", "7", "8"]
+AMBIENT_OPTIONS = ["I am not sure", "Yes", "No"]
+BATTERY_OPTIONS = [
+    "Skip",
+    "4 of 4 bars (full)",
+    "3 of 4 bars",
+    "2 of 4 bars",
+    "1 of 4 bars",
+    "The app shows a percent (type it)",
+]
+
+
+def battery_from_choice(index: int, ask: Any = input) -> int | None:
+    if index == 0:
+        return None
+    if index == len(BATTERY_OPTIONS) - 1:
+        return parse_battery_level(str(ask("Type the percent, for example 80: ")))
+    return parse_battery_level(BATTERY_OPTIONS[index].split(" bars")[0].replace(" of ", "/"))
+
+
+def upload_result_lines(result: dict[str, Any], out_path: str, fancy: bool | None = None) -> list[str]:
+    """What the person reads after an upload: one clear box, then the next step."""
+    if not result.get("ok"):
+        return [
+            result_box(["NOT SENT. The upload did not work."], RED, fancy),
+            f"Reason: {result.get('error', 'unknown error')}",
+            "Upload this file at https://braai.ai/contribute:",
+            f"  {out_path}",
+        ]
+    receipt = str(result.get("receiptCode") or "SAVED")
+    claim_code = str(result.get("claimCode") or receipt)
+    lines = [
+        result_box(
+            [
+                "SENT. The project has your capture.",
+                f"Receipt code: {receipt}",
+                "You are done. Do not upload the file.",
+            ],
+            GREEN,
+            fancy,
+        )
+    ]
+    claim_url = build_claim_url(claim_code)
+    if claim_url:
+        lines += [
+            "Optional: add this capture to your Braai account. Do one of these:",
+            f"  - Open this link: {claim_url}",
+            f"  - Or go to braai.ai/contribute and type this claim code: {claim_code}",
+            "Keep the claim code private. It proves that the capture is yours.",
+        ]
+    if result.get("githubIssueUrl"):
+        lines.append(f"Issue link: {result['githubIssueUrl']}")
+    return lines
+
+
+def result_box(lines: list[str], code: str, fancy: bool | None = None) -> str:
+    """A box around the final result, so the person sees at once if it worked."""
+    if fancy is None:
+        fancy = terminal_is_fancy()
+    width = max(len(line) for line in lines)
+    if fancy and terminal_supports_unicode():
+        top, side, bottom = f"╭{'─' * (width + 2)}╮", "│", f"╰{'─' * (width + 2)}╯"
+    else:
+        top, side, bottom = f"+{'-' * (width + 2)}+", "|", f"+{'-' * (width + 2)}+"
+    body = [f"{side} {line.ljust(width)} {side}" for line in lines]
+    return "\n".join(style(row, f"{BOLD};{code}", fancy) for row in [top, *body, bottom])
+
+
+# ---------------------------------------------------------------------------
+# Settle check: before a recording, watch the raw data until it stops moving.
+# The tool cannot read the temperature of an unknown probe, but it can see
+# that the bytes still change. Bytes that also change on a still probe
+# (counters, noise) are learned in the room temperature step and ignored.
+# ---------------------------------------------------------------------------
+
+SETTLE_WINDOW_SECONDS = 4.0
+SETTLE_WINDOWS = 3
+SETTLE_TOLERANCE = 2
+SETTLE_MAX_SECONDS = 120.0
+
+
+def frame_key(frame: dict[str, Any]) -> str:
+    raw = str(frame.get("rawHex") or "")
+    source = frame.get("companyId") or frame.get("sourceId") or frame.get("serviceUuid") or ""
+    return f"{frame.get('transport')}|{source}|{len(raw)}"
+
+
+def _frame_bytes(frame: dict[str, Any]) -> bytes:
+    try:
+        return bytes.fromhex(str(frame.get("rawHex") or ""))
+    except ValueError:
+        return b""
+
+
+def noisy_byte_positions(
+    frames: list[dict[str, Any]], tolerance: int = SETTLE_TOLERANCE
+) -> dict[str, set[int]]:
+    """Byte positions that jump around while the probe temperature is still.
+
+    A byte that only flickers by `tolerance` or less is not noise: it can be
+    the last digit of the temperature, and the settle check needs it.
+    """
+    low: dict[str, list[int]] = {}
+    high: dict[str, list[int]] = {}
+    for frame in frames:
+        key, data = frame_key(frame), _frame_bytes(frame)
+        if key not in low:
+            low[key], high[key] = list(data), list(data)
+            continue
+        for i, value in enumerate(data[: len(low[key])]):
+            low[key][i] = min(low[key][i], value)
+            high[key][i] = max(high[key][i], value)
+    return {
+        key: {i for i, (a, b) in enumerate(zip(low[key], high[key])) if b - a > tolerance}
+        for key in low
+    }
+
+
+def window_signature(frames: list[dict[str, Any]]) -> dict[str, bytes]:
+    """The last payload of each data source in one watch window."""
+    return {frame_key(frame): _frame_bytes(frame) for frame in frames if frame.get("rawHex")}
+
+
+def is_settled(
+    history: list[dict[str, bytes]],
+    noisy: dict[str, set[int]] | None = None,
+    windows: int = SETTLE_WINDOWS,
+    tolerance: int = SETTLE_TOLERANCE,
+) -> bool:
+    """True when the last windows show the same data, apart from noise.
+
+    A byte that moves by `tolerance` or less across the windows counts as
+    still: that is the last digit of a sensor that flickers.
+    """
+    if len(history) < windows:
+        return False
+    recent = history[-windows:]
+    keys = set(recent[0])
+    for signature in recent[1:]:
+        keys &= set(signature)
+    if not keys:
+        return False
+    for key in keys:
+        skip = (noisy or {}).get(key, set())
+        payloads = [signature[key] for signature in recent]
+        for position in range(min(len(p) for p in payloads)):
+            if position in skip:
+                continue
+            values = [p[position] for p in payloads]
+            if max(values) - min(values) > tolerance:
+                return False
+    return True
+
+
+async def wait_until_settled(
+    capture_window: Any,
+    noisy: dict[str, set[int]] | None = None,
+    max_seconds: float = SETTLE_MAX_SECONDS,
+    window_seconds: float = SETTLE_WINDOW_SECONDS,
+) -> tuple[bool, float]:
+    """Watch the data until it stops moving. Returns (settled, seconds waited)."""
+    history: list[dict[str, bytes]] = []
+    waited = 0.0
+    while waited < max_seconds:
+        frames = await capture_window()
+        waited += window_seconds
+        signature = window_signature(frames)
+        if signature:
+            history.append(signature)
+        if is_settled(history, noisy):
+            return True, waited
+    return False, waited
 
 
 async def scan_ble_devices(
@@ -1331,22 +1718,16 @@ async def run_interactive(args: argparse.Namespace) -> int:
         print("No Bluetooth devices appeared. Check Bluetooth power and try again.")
         return 1
 
-    print("\nNearby Bluetooth devices:")
     shown = devices[:20]
-    for idx, item in enumerate(shown, start=1):
+    device_labels = []
+    for item in shown:
         tag = device_list_tag(item)
         cids = ",".join(item["manufacturerData"].keys()) or "-"
-        print(f"  {idx:2d}. {item['name']}{tag}  RSSI {item['rssi']} dBm  CompanyID {cids}")
+        device_labels.append(f"{item['name']}{tag}  RSSI {item['rssi']} dBm  CompanyID {cids}")
 
     print("\nYour probe is near the top of this list.")
     print("A probe next to this computer shows an RSSI number near -30.")
-
-    while True:
-        choice = input("\nType the number for your probe: ").strip()
-        if choice.isdigit() and 1 <= int(choice) <= len(shown):
-            selected = shown[int(choice) - 1]
-            break
-        print("Type a valid number from the list.")
+    selected = shown[select_option("Which one is your probe?", device_labels)]
 
     profile = selected["profile"]
     print("\nThe tool now reads the probe. You do nothing. Wait about 20 seconds.")
@@ -1362,15 +1743,18 @@ async def run_interactive(args: argparse.Namespace) -> int:
 
     default_brand = dis_info.get("brand") or (profile["brand"] if profile else (args.probe or ""))
     default_model = dis_info.get("model") or (profile["models"][0] if profile else selected["name"])
-    brand = input(f"Type probe brand [{default_brand or 'Example: MEATER'}]: ").strip() or default_brand or "Unknown"
-    model = input(f"Type probe model [{default_model or 'Example: MEATER+'}]: ").strip() or default_model or "Unknown"
-    print("\nHow many temperature sensors does one probe have?")
-    print("Internal sensors measure the food. An ambient sensor measures the grill air.")
+    print("")
+    brand, model = choose_brand_and_model(default_brand, default_model)
+    print("\nInternal sensors measure the food. An ambient sensor measures the grill air.")
     sensor_count, sensor_count_known = parse_sensor_count(
-        input("Type the number of internal sensors, or press Enter if you do not know: ")
+        SENSOR_COUNT_OPTIONS[
+            select_option("How many internal sensors does one probe have?", SENSOR_COUNT_OPTIONS)
+        ]
     )
     ambient_answer = parse_ambient_answer(
-        input("Does the probe also measure the grill air temperature? [y/n, Enter = not sure]: ")
+        AMBIENT_OPTIONS[
+            select_option("Does the probe also measure the grill air temperature?", AMBIENT_OPTIONS)
+        ]
     )
     if ambient_answer == "yes":
         sensor_count += 1
@@ -1388,9 +1772,9 @@ async def run_interactive(args: argparse.Namespace) -> int:
         print("Record the data over the Bluetooth connection.")
 
     # Ask for the battery level one time only, not in each step.
-    print("\nWhat battery level does the probe app show? The tool asks this one time.")
-    stated_battery_pct = parse_battery_level(
-        input("Type a percent (80) or bars (3/4), or press Enter to skip: ")
+    print("\nThe tool asks for the battery level one time.")
+    stated_battery_pct = battery_from_choice(
+        select_option("What battery level does the probe app show?", BATTERY_OPTIONS)
     )
 
     if protocol_class == "A" and client is not None and client.is_connected:
@@ -1409,6 +1793,17 @@ async def run_interactive(args: argparse.Namespace) -> int:
         else f"72.5 or {default_role}=72.5,ambient=74.0"
     )
     samples: list[dict[str, Any]] = []
+    noisy_positions: dict[str, set[int]] = {}
+
+    def record(seconds: float) -> Any:
+        return capture_stage_frames(
+            selected=selected,
+            client=client,
+            gatt_tree=gatt_tree,
+            protocol_id=protocol_id,
+            protocol_class=protocol_class,
+            duration_seconds=seconds,
+        )
 
     try:
         for stage_info in BENCH_STAGES:
@@ -1416,23 +1811,24 @@ async def run_interactive(args: argparse.Namespace) -> int:
             for line in stage_info["instructions"]:
                 print(f"  {line}")
 
-            action = input("Press Enter to record, or type skip: ").strip().lower()
-            if action == "skip":
+            stage_options = ["Record now", "Skip this step"]
+            if select_option("Are you ready?", stage_options) == 1:
                 print("Skipped this step.")
                 continue
 
-            frames = await with_progress(
-                capture_stage_frames(
-                    selected=selected,
-                    client=client,
-                    gatt_tree=gatt_tree,
-                    protocol_id=protocol_id,
-                    protocol_class=protocol_class,
-                    duration_seconds=8.0,
-                ),
-                "Record Bluetooth data",
-                total=8.0,
-            )
+            if stage_info["stage"] != "baseline" and not args.no_settle_wait:
+                # The person can select Record too soon. Watch the data and
+                # start the recording only when it stops moving.
+                settled, waited = await with_progress(
+                    wait_until_settled(lambda: record(SETTLE_WINDOW_SECONDS), noisy_positions),
+                    "Wait until the temperature stops",
+                )
+                if not settled:
+                    print(f"The data still moved after {waited:.0f} seconds. The tool records now.")
+
+            frames = await with_progress(record(8.0), "Record Bluetooth data", total=8.0)
+            if stage_info["stage"] == "baseline":
+                noisy_positions = noisy_byte_positions(frames)
             unique_frames = _deduplicate_frames(frames, limit=4)
 
             if not unique_frames and stage_info["stage"] == "baseline":
@@ -1520,27 +1916,17 @@ async def run_interactive(args: argparse.Namespace) -> int:
     print("Privacy check complete. Real device IDs and personal text do not appear in this file.")
 
     submit_url = args.submit_url or DEFAULT_SUBMIT_URL
-    confirm = input(f"Send this scrubbed file to {submit_url}? [y/N]: ").strip().lower()
-    if confirm in ("y", "yes"):
+    print(f"\nThe tool can send this file to the project now ({submit_url}).")
+    send_options = ["Yes, send it now", "No, keep the file on this computer only"]
+    if select_option("Send the scrubbed file?", send_options) == 0:
         print("Send scrubbed file...")
         result = post_capture_bundle(submit_url, bundle)
-        if result.get("ok"):
-            receipt = result.get("receiptCode") or "SAVED"
-            print(f"Upload complete. Receipt code: {receipt}")
-            print(style("You are done. The project has your capture.", f"{BOLD};{GREEN}"))
-            print("You do not need to do the steps on the website again.")
-            claim_url = build_claim_url(str(result.get("claimCode") or receipt))
-            if claim_url:
-                print("Optional: open this link to add the capture to your Braai account.")
-                print(f"  {claim_url}")
-                print("Keep this link private. It proves that the capture is yours.")
-            if result.get("githubIssueUrl"):
-                print(f"Issue link: {result['githubIssueUrl']}")
-        else:
-            print(f"Upload failed: {result.get('error', 'unknown error')}")
-            print(f"Upload {out_path} manually at https://braai.ai/contribute")
+        for line in upload_result_lines(result, str(out_path)):
+            print(line)
     else:
-        print(f"Upload skipped. Upload {out_path} anytime at https://braai.ai/contribute")
+        print(result_box(["NOT SENT. The project does not have your capture."], RED))
+        print("Upload this file at https://braai.ai/contribute when you are ready:")
+        print(f"  {out_path}")
 
     return 0
 
@@ -1568,6 +1954,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         choices=("auto", "broadcast", "connect"),
         default="auto",
         help="How to record: auto, broadcast (listen only), or connect (default: auto)",
+    )
+    parser.add_argument(
+        "--no-settle-wait",
+        action="store_true",
+        help="Record at once and do not wait until the data stops moving",
     )
     parser.add_argument(
         "--salt",

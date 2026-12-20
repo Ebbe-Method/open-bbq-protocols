@@ -785,6 +785,151 @@ class TestBbqScoutBundleAndHelpers(unittest.TestCase):
         self.assertIsNone(bbq_scout.build_claim_url("x&next=evil"))
         self.assertIsNone(bbq_scout.build_claim_url(""))
 
+    def test_choices_work_with_arrow_keys_and_with_typed_numbers(self) -> None:
+        options = [f"Option {n}" for n in range(1, 15)]
+        # Pure key handling: arrows wrap, digits jump, Enter finishes.
+        self.assertEqual(bbq_scout.menu_step(0, "down", 14), (1, "", False))
+        self.assertEqual(bbq_scout.menu_step(0, "up", 14), (13, "", False))
+        self.assertEqual(bbq_scout.menu_step(0, "1", 14), (0, "1", False))
+        self.assertEqual(bbq_scout.menu_step(0, "2", 14, "1"), (11, "12", False))
+        self.assertEqual(bbq_scout.menu_step(11, "9", 14, "12"), (8, "9", False))
+        self.assertEqual(bbq_scout.menu_step(3, "enter", 14), (3, "", True))
+        self.assertEqual(bbq_scout.menu_step(3, "", 14), (3, "", False))
+        # A long list scrolls so the marker stays visible.
+        self.assertEqual(bbq_scout.menu_window(0, 14), (0, 10))
+        self.assertEqual(bbq_scout.menu_window(13, 14), (4, 14))
+        lines = bbq_scout.menu_lines(options, 13, unicode_ok=False, fancy=False)
+        self.assertIn(" > 14. Option 14", lines)
+        self.assertNotIn("    1. Option 1", lines)
+
+        keys = iter(["down", "down", "enter"])
+        import io
+
+        screen = io.StringIO()
+        with mock.patch.object(sys, "stdout", new=screen):
+            picked = bbq_scout.select_option(
+                "Pick", options, read_key=lambda: next(keys), ask=lambda _p: self.fail("typed prompt used")
+            )
+        self.assertEqual(picked, 2)
+        self.assertIn("OK Option 3", screen.getvalue())
+
+        # No real terminal: numbered prompt. Enter takes the default.
+        said: list[str] = []
+        answers = iter(["99", "", ])
+        with mock.patch.object(bbq_scout, "keys_available", return_value=False):
+            picked = bbq_scout.select_option(
+                "Pick", options[:3], default=1, ask=lambda _p: next(answers), say=said.append
+            )
+            self.assertEqual(picked, 1)
+            self.assertIn("   2. Option 2", said)
+            self.assertEqual(
+                bbq_scout.select_option("Pick", options[:3], ask=lambda _p: "3", say=said.append), 2
+            )
+
+    def test_brand_and_model_are_selected_and_only_unknown_names_are_typed(self) -> None:
+        def chooser(answers: list[str]):
+            queue = iter(answers)
+
+            def select(_title: str, options: list[str], default: int = 0) -> int:
+                want = next(queue)
+                return default if want == "<default>" else options.index(want)
+
+            return select
+
+        # A detected known brand is preselected. The model comes from the list.
+        self.assertEqual(
+            bbq_scout.choose_brand_and_model("govee", "(No Name)", select=chooser(["<default>", "H5191"])),
+            ("Govee", "H5191"),
+        )
+        # A detected brand that is not in the list is the first option.
+        self.assertEqual(
+            bbq_scout.choose_brand_and_model("Acme", "Q1", select=chooser(["<default>", "<default>"])),
+            ("Acme", "Q1"),
+        )
+        # Not in the lists: the person types both names.
+        typed = iter(["Newbrand", "Model 9"])
+        self.assertEqual(
+            bbq_scout.choose_brand_and_model(
+                "", "", select=chooser([bbq_scout.OTHER_BRAND, bbq_scout.OTHER_MODEL]),
+                ask=lambda _p: next(typed),
+            ),
+            ("Newbrand", "Model 9"),
+        )
+        self.assertEqual(bbq_scout.battery_from_choice(0), None)
+        self.assertEqual(bbq_scout.battery_from_choice(2), 75)
+        self.assertEqual(bbq_scout.battery_from_choice(5, ask=lambda _p: "80%"), 80)
+        for label in bbq_scout.SENSOR_COUNT_OPTIONS[1:]:
+            self.assertEqual(bbq_scout.parse_sensor_count(label), (int(label), True))
+        self.assertEqual(bbq_scout.parse_sensor_count(bbq_scout.SENSOR_COUNT_OPTIONS[0]), (1, False))
+        self.assertEqual(
+            [bbq_scout.parse_ambient_answer(o) for o in bbq_scout.AMBIENT_OPTIONS],
+            ["not sure", "yes", "no"],
+        )
+
+    def test_recording_waits_until_the_data_stops_moving(self) -> None:
+        def frame(hex_bytes: str) -> dict:
+            return {"transport": "ble_mfg", "companyId": "1234", "rawHex": hex_bytes}
+
+        # Byte 0 is a counter (noise). Byte 2 flickers by one count (not noise).
+        still = [frame("01aa10"), frame("40aa11"), frame("90aa10")]
+        noisy = bbq_scout.noisy_byte_positions(still)
+        self.assertEqual(noisy, {"ble_mfg|1234|6": {0}})
+
+        def sig(hex_bytes: str) -> dict:
+            return bbq_scout.window_signature([frame(hex_bytes)])
+
+        falling = [sig("0150ff"), sig("0240c0"), sig("033080")]
+        self.assertFalse(bbq_scout.is_settled(falling, noisy))
+        self.assertFalse(bbq_scout.is_settled(falling[:2], noisy))
+        steady = [sig("aa2010"), sig("bb2011"), sig("cc2010")]
+        self.assertTrue(bbq_scout.is_settled(steady, noisy))
+        self.assertFalse(bbq_scout.is_settled(steady, {}))  # The counter is not known as noise.
+        self.assertFalse(bbq_scout.is_settled([{}, {}, {}], noisy))
+
+        windows = iter(["0150ff", "0240c0", "033080", "042010", "052011", "062010", "072010"])
+        calls = []
+
+        async def capture() -> list:
+            calls.append(1)
+            return [frame(next(windows))]
+
+        settled, waited = asyncio.run(
+            bbq_scout.wait_until_settled(capture, noisy, max_seconds=60, window_seconds=4)
+        )
+        self.assertTrue(settled)
+        self.assertEqual(len(calls), 6)
+        self.assertEqual(waited, 24)
+
+        async def always_moving() -> list:
+            calls.append(1)
+            return [frame(f"00{len(calls) * 7 % 256:02x}00")]
+
+        settled, waited = asyncio.run(
+            bbq_scout.wait_until_settled(always_moving, noisy, max_seconds=20, window_seconds=4)
+        )
+        self.assertFalse(settled)
+        self.assertEqual(waited, 20)
+
+    def test_the_ending_says_plainly_if_the_capture_was_sent(self) -> None:
+        sent = bbq_scout.upload_result_lines(
+            {"ok": True, "receiptCode": "SCOUT-AB12CD", "claimCode": "SCOUT-AB12CD-K7M2P9QX4TWN8RZ3"},
+            "/tmp/capture.json",
+            fancy=False,
+        )
+        text = "\n".join(sent)
+        self.assertIn("| SENT. The project has your capture.", text)
+        self.assertIn("Do not upload the file.", text)
+        self.assertIn("https://braai.ai/contribute?claim=SCOUT-AB12CD-K7M2P9QX4TWN8RZ3", text)
+        self.assertIn("type this claim code: SCOUT-AB12CD-K7M2P9QX4TWN8RZ3", text)
+
+        failed = "\n".join(
+            bbq_scout.upload_result_lines({"ok": False, "error": "HTTP 500"}, "/tmp/capture.json", fancy=False)
+        )
+        self.assertIn("NOT SENT", failed)
+        self.assertIn("Reason: HTTP 500", failed)
+        self.assertIn("/tmp/capture.json", failed)
+        self.assertNotIn("claim", failed)
+
     def test_terminal_copy_obeys_ste100_rules(self) -> None:
         for warning in bbq_scout.SAFETY_WARNINGS:
             self.assertTrue(warning.startswith("WARNING:"))
