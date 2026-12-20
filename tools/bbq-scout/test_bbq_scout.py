@@ -717,6 +717,15 @@ class TestBbqScoutBundleAndHelpers(unittest.TestCase):
             "Internal sensors: not sure. Ambient sensor: not sure.",
         )
 
+    def test_battery_level_accepts_percent_or_bars_and_can_be_skipped(self) -> None:
+        self.assertEqual(bbq_scout.parse_battery_level("80"), 80)
+        self.assertEqual(bbq_scout.parse_battery_level("80%"), 80)
+        self.assertEqual(bbq_scout.parse_battery_level("3/4"), 75)
+        self.assertEqual(bbq_scout.parse_battery_level("4 of 4 bars"), 100)
+        self.assertIsNone(bbq_scout.parse_battery_level(""))
+        self.assertIsNone(bbq_scout.parse_battery_level("5/4"))
+        self.assertIsNone(bbq_scout.parse_battery_level("full"))
+
     def test_claim_url_only_for_a_real_receipt_code(self) -> None:
         self.assertEqual(
             bbq_scout.build_claim_url("SCOUT-ABC234"),

@@ -800,6 +800,26 @@ def choose_protocol_class(
     return "B" if gatt_connected else "A"
 
 
+def parse_battery_level(raw: str) -> int | None:
+    """Turn what a probe app shows into a percent, or None when skipped.
+
+    Accepts a percent ("80", "80%") or bars ("3/4", "3 of 4"), because some
+    apps show only bars.
+    """
+    text = (raw or "").strip().lower().replace("%", "")
+    if not text:
+        return None
+    bars = re.fullmatch(r"(\d+)\s*(?:/|of)\s*(\d+)(?:\s*bars?)?", text)
+    if bars:
+        filled, total = int(bars.group(1)), int(bars.group(2))
+        if total < 1 or filled > total:
+            return None
+        return round(100 * filled / total)
+    if text.isdigit() and 0 <= int(text) <= 100:
+        return int(text)
+    return None
+
+
 def parse_sensor_count(raw: str) -> tuple[int, bool]:
     """Return (internal sensor count, whether the person knew it).
 
@@ -1177,6 +1197,12 @@ async def run_interactive(args: argparse.Namespace) -> int:
     else:
         print("Record the data over the Bluetooth connection.")
 
+    # Ask for the battery level one time only, not in each step.
+    print("\nWhat battery level does the probe app show? The tool asks this one time.")
+    stated_battery_pct = parse_battery_level(
+        input("Type a percent (80) or bars (3/4), or press Enter to skip: ")
+    )
+
     if protocol_class == "A" and client is not None and client.is_connected:
         # Disconnect GATT so Class A probes resume broadcasting passive BLE advertisements
         try:
@@ -1239,8 +1265,7 @@ async def run_interactive(args: argparse.Namespace) -> int:
                 f"Type the temperature your probe app shows (example: {prompt_example}): "
             ).strip()
             sensors_map, unit = parse_reference_temperatures(temp_input, default_role=default_role)
-            batt_input = input("Type battery percent if shown, or press Enter: ").strip()
-            battery_pct = int(batt_input) if batt_input.isdigit() and 0 <= int(batt_input) <= 100 else dis_info.get("batteryPct")
+            battery_pct = stated_battery_pct if stated_battery_pct is not None else dis_info.get("batteryPct")
 
             stage_samples = build_stage_samples(
                 unique_frames,
