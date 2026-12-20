@@ -729,6 +729,83 @@ def _import_bleak() -> tuple[Any, Any]:
     return BleakClient, BleakScanner
 
 
+# Company IDs of phones, watches, computers and earbuds. A probe never uses these.
+NOT_A_PROBE_COMPANY_IDS: frozenset[str] = frozenset(
+    {
+        "004c",  # Apple
+        "0006",  # Microsoft
+        "0075",  # Samsung
+        "00e0",  # Google
+        "0087",  # Garmin
+    }
+)
+
+CLAIM_URL_PREFIX = "https://braai.ai/contribute?claim="
+
+
+def is_probably_not_a_probe(item: dict[str, Any]) -> bool:
+    """True for a device that sends only phone, watch or computer company IDs."""
+    if item.get("hintMatch") or item.get("profile"):
+        return False
+    cids = {c.lower() for c in (item.get("manufacturerData") or {}).keys()}
+    return bool(cids) and cids <= NOT_A_PROBE_COMPANY_IDS
+
+
+def device_sort_key(item: dict[str, Any]) -> tuple[int, int]:
+    """Order the device list: hint match, known probe, unknown, then phones and computers."""
+    if item.get("hintMatch"):
+        rank = 0
+    elif item.get("profile"):
+        rank = 1
+    elif is_probably_not_a_probe(item):
+        rank = 3
+    else:
+        rank = 2
+    return (rank, -int(item.get("rssi", -127)))
+
+
+def device_list_tag(item: dict[str, Any]) -> str:
+    """Short label that tells the person what a device in the list is."""
+    if item.get("hintMatch"):
+        return " [MATCH]"
+    profile = item.get("profile")
+    if profile:
+        return f" [{profile['brand']}]"
+    if is_probably_not_a_probe(item):
+        return " (phone, watch, or computer)"
+    return " (possible probe)"
+
+
+def choose_protocol_class(
+    profile: dict[str, Any] | None,
+    gatt_connected: bool,
+    has_broadcast_payload: bool,
+    mode: str = "auto",
+) -> str:
+    """Pick how to record a probe.
+
+    A known profile decides. An unknown probe that already broadcasts data is
+    recorded from its broadcasts ("A"), because a probe often stops its
+    broadcasts while a computer holds a connection to it. `mode` overrides this.
+    """
+    if mode == "broadcast":
+        return "A"
+    if mode == "connect":
+        return "B" if gatt_connected else "A"
+    if profile and profile.get("protocolClass") in ("A", "B", "C"):
+        return str(profile["protocolClass"])
+    if has_broadcast_payload:
+        return "A"
+    return "B" if gatt_connected else "A"
+
+
+def build_claim_url(receipt_code: str) -> str | None:
+    """Link that adds an uploaded capture to the person's Braai account."""
+    if not re.fullmatch(r"SCOUT-[A-Z0-9]{6}", receipt_code or ""):
+        return None
+    return f"{CLAIM_URL_PREFIX}{receipt_code}"
+
+
 async def scan_ble_devices(
     scan_seconds: float, probe_hint: str | None = None
 ) -> list[dict[str, Any]]:
@@ -777,12 +854,7 @@ async def scan_ble_devices(
             }
         )
 
-    results.sort(
-        key=lambda item: (
-            0 if item["hintMatch"] else (1 if item["profile"] else 2),
-            -int(item["rssi"]),
-        )
-    )
+    results.sort(key=device_sort_key)
     return results
 
 
@@ -1020,13 +1092,12 @@ async def run_interactive(args: argparse.Namespace) -> int:
     print("\nNearby Bluetooth devices:")
     shown = devices[:20]
     for idx, item in enumerate(shown, start=1):
-        tag = ""
-        if item["hintMatch"]:
-            tag = " [MATCH]"
-        elif item["profile"]:
-            tag = f" [{item['profile']['brand']}]"
+        tag = device_list_tag(item)
         cids = ",".join(item["manufacturerData"].keys()) or "-"
         print(f"  {idx:2d}. {item['name']}{tag}  RSSI {item['rssi']} dBm  CompanyID {cids}")
+
+    print("\nYour probe is near the top of this list.")
+    print("A probe next to this computer shows an RSSI number near -30.")
 
     while True:
         choice = input("\nType the number for your probe: ").strip()
@@ -1051,9 +1122,17 @@ async def run_interactive(args: argparse.Namespace) -> int:
     sensor_count_raw = input("Type sensor count on one probe [2]: ").strip()
     sensor_count = int(sensor_count_raw) if sensor_count_raw.isdigit() and int(sensor_count_raw) >= 1 else 2
 
-    protocol_class = "B" if gatt_tree is not None else "A"
-    if profile and profile.get("protocolClass") in ("A", "B", "C"):
-        protocol_class = profile["protocolClass"]
+    has_broadcast_payload = bool(selected["manufacturerData"] or selected["serviceData"])
+    protocol_class = choose_protocol_class(
+        profile,
+        gatt_connected=gatt_tree is not None,
+        has_broadcast_payload=has_broadcast_payload,
+        mode=args.mode,
+    )
+    if protocol_class == "A":
+        print("Record the data that the probe broadcasts.")
+    else:
+        print("Record the data over the Bluetooth connection.")
 
     if protocol_class == "A" and client is not None and client.is_connected:
         # Disconnect GATT so Class A probes resume broadcasting passive BLE advertisements
@@ -1170,6 +1249,10 @@ async def run_interactive(args: argparse.Namespace) -> int:
         if result.get("ok"):
             receipt = result.get("receiptCode") or "SAVED"
             print(f"Upload complete. Receipt code: {receipt}")
+            claim_url = build_claim_url(str(receipt))
+            if claim_url:
+                print("Optional: open this link to add the capture to your Braai account.")
+                print(f"  {claim_url}")
             if result.get("githubIssueUrl"):
                 print(f"Issue link: {result['githubIssueUrl']}")
         else:
@@ -1198,6 +1281,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=float,
         default=10.0,
         help="Bluetooth scan length in seconds (default: 10)",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("auto", "broadcast", "connect"),
+        default="auto",
+        help="How to record: auto, broadcast (listen only), or connect (default: auto)",
     )
     parser.add_argument(
         "--salt",

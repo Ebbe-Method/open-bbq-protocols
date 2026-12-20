@@ -663,6 +663,52 @@ class TestBbqScoutBundleAndHelpers(unittest.TestCase):
         self.assertEqual(frames[0]["companyId"], "05cd")
         self.assertEqual(frames[0]["rawHex"], "0150ed00e200e200e300e400e400ed003916")
 
+    def test_device_list_puts_probes_first_and_labels_each_device(self) -> None:
+        chefiq = bbq_scout.KNOWN_BLE_PROFILES[0]
+        phone = {"name": "iPad", "rssi": -30, "manufacturerData": {"004c": "10"}, "profile": None, "hintMatch": False}
+        unknown = {"name": "(No Name)", "rssi": -33, "manufacturerData": {"dd20": "00"}, "profile": None, "hintMatch": False}
+        silent = {"name": "(No Name)", "rssi": -51, "manufacturerData": {}, "profile": None, "hintMatch": False}
+        known = {"name": "CQ60", "rssi": -80, "manufacturerData": {"05cd": "00"}, "profile": chefiq, "hintMatch": False}
+        hinted = {"name": "MEATER", "rssi": -90, "manufacturerData": {}, "profile": None, "hintMatch": True}
+
+        ordered = sorted([phone, unknown, silent, known, hinted], key=bbq_scout.device_sort_key)
+        self.assertEqual(ordered, [hinted, known, unknown, silent, phone])
+
+        self.assertEqual(bbq_scout.device_list_tag(hinted), " [MATCH]")
+        self.assertEqual(bbq_scout.device_list_tag(known), " [Chef iQ]")
+        self.assertEqual(bbq_scout.device_list_tag(unknown), " (possible probe)")
+        self.assertEqual(bbq_scout.device_list_tag(phone), " (phone, watch, or computer)")
+        # A device with a second, unknown company ID is not written off as a phone.
+        mixed = {"name": "X", "rssi": -40, "manufacturerData": {"004c": "10", "dd20": "00"}, "profile": None, "hintMatch": False}
+        self.assertFalse(bbq_scout.is_probably_not_a_probe(mixed))
+        self.assertFalse(bbq_scout.is_probably_not_a_probe(silent))
+
+    def test_unknown_probe_that_broadcasts_is_recorded_from_its_broadcasts(self) -> None:
+        choose = bbq_scout.choose_protocol_class
+        meater = next(p for p in bbq_scout.KNOWN_BLE_PROFILES if p["id"] == "meater")
+        # A known profile decides, whatever the scan showed.
+        self.assertEqual(choose(meater, True, True), "B")
+        # Unknown probe that broadcasts data: listen, even when a connection opened.
+        self.assertEqual(choose(None, True, True), "A")
+        self.assertEqual(choose(None, False, True), "A")
+        # Unknown probe that broadcasts nothing: use the connection when there is one.
+        self.assertEqual(choose(None, True, False), "B")
+        self.assertEqual(choose(None, False, False), "A")
+        # --mode overrides.
+        self.assertEqual(choose(meater, True, True, mode="broadcast"), "A")
+        self.assertEqual(choose(None, True, True, mode="connect"), "B")
+        self.assertEqual(choose(None, False, True, mode="connect"), "A")
+        self.assertEqual(bbq_scout.build_arg_parser().parse_args([]).mode, "auto")
+
+    def test_claim_url_only_for_a_real_receipt_code(self) -> None:
+        self.assertEqual(
+            bbq_scout.build_claim_url("SCOUT-ABC234"),
+            "https://braai.ai/contribute?claim=SCOUT-ABC234",
+        )
+        self.assertIsNone(bbq_scout.build_claim_url("SCOUT-abc"))
+        self.assertIsNone(bbq_scout.build_claim_url("x&next=evil"))
+        self.assertIsNone(bbq_scout.build_claim_url(""))
+
     def test_terminal_copy_obeys_ste100_rules(self) -> None:
         for warning in bbq_scout.SAFETY_WARNINGS:
             self.assertTrue(warning.startswith("WARNING:"))
