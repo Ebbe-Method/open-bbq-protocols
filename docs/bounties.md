@@ -40,3 +40,6 @@ A maintainer confirms on the issue that the bounty is earned and closes it.
 - Follow the safety and return-safe rules in [`testing-bench.md`](testing-bench.md).
 - Version 1 of the protocol reads temperatures only. Commands for fan controllers and smart grills are a reserved v2 area with safety guardrails, so ask on the issue before you start that work.
 - Do not post serial numbers, account names, tokens, or Wi-Fi details.
+- All work follows [`INTEROP_POLICY.md`](../INTEROP_POLICY.md). A bounty can pay for documenting what a device broadcasts, a capture from a device you own, an original decoder, or testing on real hardware.
+- A bounty cannot ask for, or pay for, any of these: extracting keys or secrets, getting past encryption, a login, or an ownership check, getting around a block that a maker put in place, decompiling a maker's app or firmware, or using a maker's private cloud service. A maintainer closes a bounty that asks for one of these.
+- A maintainer can edit or close any bounty that breaks these rules.

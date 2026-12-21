@@ -59,3 +59,10 @@ body:
     attributes:
       label: Notes
       description: Anything that helps, such as a link to the product page. Do not post serial numbers or account details.
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Rules
+      options:
+        - label: This bounty asks only for work that follows INTEROP_POLICY.md. It does not ask anyone to extract keys, get past encryption or a login, decompile a maker's app, or use a maker's private cloud service.
+          required: true
