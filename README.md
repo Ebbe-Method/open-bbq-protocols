@@ -14,6 +14,7 @@ MIT licensed. Built for [Braai-AI](https://braai.ai), Home Assistant, and the br
 | [`packages/capture-cli`](packages/capture-cli) (`@open-bbq/capture-cli`) | Guided 6-stage return-safe capture CLI (`bbq-capture`) with ESP32 USB Capture Mode stream ingestion, optional `--submit-url` upload, and built-in privacy scrubber. |
 | [`tools/bbq-scout`](tools/bbq-scout/bbq_scout.py) (`bbq_scout.py`) | Standalone, single-file Python 3 + `bleak` BLE scout helper (macOS, Windows, Linux — zero repo clone required) with ASD-STE100 prompts and identical SHA-256 privacy scrubbing. |
 | [`firmware/grill-box`](firmware/grill-box) | Modular ESPHome `2026.11.1` (ESP-IDF) firmware for classic **ESP32**, **ESP32-S3**, and **ESP32-C3** with Improv Serial, captive portal, self-pairing, automatic HTTP OTA (boot + daily + safe rollback + Update Now), USB Capture Mode, and additive v2 JSON ingest. |
+| [`tools/probe-bench`](tools/probe-bench) (`bench.sh`) | Exploration recorder for an unknown device. One command records an ESP32 scout ([`firmware/ble-scout`](firmware/ble-scout/ble-scout.yaml)), the computer's Bluetooth and an Android phone (vendor app screen and Bluetooth HCI log) together, with a marker for each bench stage and a report that ranks the devices by payload change. |
 | [`fixtures`](fixtures) | Versioned (`schemaVersion: "1.0"`) Golden Capture Bundles replayed in CI on every commit. |
 
 ## Have a BBQ Probe? Share a Clean Capture (No GitHub Account Needed)

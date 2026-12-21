@@ -1,0 +1,105 @@
+# BLE scout: a scan-everything firmware for a SPARE ESP32.
+#
+# It decodes nothing and connects to nothing. For every Bluetooth LE
+# advertisement it hears, it prints one line on the USB serial port:
+#
+#   BLE_SCOUT_V1 {"address":"02:11:22:33:44:55","rssi":-58,"name":"",
+#                 "uuids":["0x9151"],
+#                 "mfg":[{"id":"0x4433","data":"5501000101c82f04..."}],
+#                 "svc":[]}
+#
+# Use it to see what an unknown thermometer broadcasts before a decoder
+# exists. Do not flash it on a grill box that is in use: it has no Wi-Fi,
+# no cloud upload and no over-the-air update.
+#
+# Build and flash over USB:
+#   esphome run firmware/ble-scout/ble-scout.yaml --device /dev/cu.usbserial-0001
+# Watch:
+#   esphome logs firmware/ble-scout/ble-scout.yaml --device /dev/cu.usbserial-0001
+#
+# A line is printed when a device's payload changes, and at least every
+# `repeat_seconds` while it keeps sending the same payload.
+
+substitutions:
+  board: esp32dev
+  variant: esp32
+  # true sends scan requests, so device names arrive. false only listens.
+  active_scan: "true"
+  repeat_seconds: "10"
+
+esphome:
+  name: ble-scout
+  friendly_name: BLE scout
+
+esp32:
+  board: ${board}
+  variant: ${variant}
+  framework:
+    type: esp-idf
+
+logger:
+  baud_rate: 115200
+  # One line can hold two 31-byte payloads as hex plus the JSON around them.
+  tx_buffer_size: 2048
+  level: INFO
+  logs:
+    esp32_ble_tracker: WARN
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: ${active_scan}
+    interval: 320ms
+    window: 300ms
+  on_ble_advertise:
+    - then:
+        - lambda: |-
+            char address[18];
+            x.address_str_to(address);
+
+            char uuid_text[esp32_ble::UUID_STR_LEN];
+            std::string body = "\"uuids\":[";
+            bool first = true;
+            for (auto &uuid : x.get_service_uuids()) {
+              if (!first) body += ",";
+              first = false;
+              body += std::string("\"") + uuid.to_str(uuid_text) + "\"";
+            }
+            body += "],\"mfg\":[";
+            first = true;
+            for (auto &data : x.get_manufacturer_datas()) {
+              if (!first) body += ",";
+              first = false;
+              body += std::string("{\"id\":\"") + data.uuid.to_str(uuid_text) + "\",\"data\":\"" +
+                      format_hex(data.data) + "\"}";
+            }
+            body += "],\"svc\":[";
+            first = true;
+            for (auto &data : x.get_service_datas()) {
+              if (!first) body += ",";
+              first = false;
+              body += std::string("{\"uuid\":\"") + data.uuid.to_str(uuid_text) + "\",\"data\":\"" +
+                      format_hex(data.data) + "\"}";
+            }
+            body += "]";
+
+            // Print on change, and at least every repeat_seconds.
+            struct Seen { uint32_t hash; uint32_t at; };
+            static std::map<uint64_t, Seen> seen;
+            const uint32_t hash = fnv1_hash(body);
+            const uint32_t now = millis();
+            auto it = seen.find(x.address_uint64());
+            if (it != seen.end() && it->second.hash == hash &&
+                now - it->second.at < ${repeat_seconds} * 1000UL) {
+              return;
+            }
+            // A busy room has many rotating addresses. Start over before memory runs short.
+            if (seen.size() > 300) seen.clear();
+            seen[x.address_uint64()] = {hash, now};
+
+            std::string name;
+            for (char c : x.get_name()) {
+              if (c == '"' || c == '\\' || (unsigned char) c < 0x20) continue;
+              name += c;
+            }
+            ESP_LOGI("scout", "BLE_SCOUT_V1 {\"address\":\"%s\",\"rssi\":%d,\"name\":\"%s\",%s}",
+                     address, x.get_rssi(), name.c_str(), body.c_str());
