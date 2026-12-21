@@ -124,6 +124,13 @@ For Wi-Fi/cloud-connected thermometers that publish official public REST APIs, [
 - [ESP32 Grill Box Firmware Guide (`docs/esp32-grill-box.md`)](docs/esp32-grill-box.md)
 - [Contributing Guide — 3 Contributor Tracks (`CONTRIBUTING.md`)](CONTRIBUTING.md)
 
+## Independence, safety, and rules
+
+This project is independent. It is not affiliated with, endorsed by, or sponsored by any thermometer, grill, or controller maker, and brand names are used only to say which devices the code can read. It is not a food-safety or fire-safety device: always check doneness with a thermometer you trust.
+
+- [How the project learns a protocol, and what it will not do (`INTEROP_POLICY.md`)](INTEROP_POLICY.md)
+- [Contact for device makers, trademarks, and no-warranty notice (`LEGAL.md`)](LEGAL.md)
+
 ## License
 
 [MIT](LICENSE)

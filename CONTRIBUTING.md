@@ -2,6 +2,8 @@
 
 We welcome contributions across **three independent tracks** — whether you own a probe and don't write code, write TypeScript/C++ decoders without owning the hardware, or want to evolve our bench testing and capture tooling.
 
+**Read first:** [`INTEROP_POLICY.md`](INTEROP_POLICY.md) says how this project learns a protocol and what it will not accept (no copied or decompiled maker code, no bypassing encryption or logins, no private cloud services, your own devices only).
+
 ---
 
 ## Track 1 — Device Scout (No Coding or GitHub Account Required)
