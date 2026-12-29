@@ -30,7 +30,7 @@ Want a device supported sooner? [Post a bounty](https://github.com/Ebbe-Method/o
 
 ## Supported Devices
 
-See the auto-generated compatibility matrix in [**SUPPORTED_DEVICES.md**](SUPPORTED_DEVICES.md).
+See the auto-generated compatibility matrix in [**SUPPORTED_DEVICES.md**](SUPPORTED_DEVICES.md). Scripts and agents can read the same list from [`SUPPORTED_DEVICES.json`](SUPPORTED_DEVICES.json).
 
 v1 includes decoders and reference fixtures for:
 - **Chef iQ** (`CQ60` passive `0x05CD` + `CQ60-4C-HUB` GATT)

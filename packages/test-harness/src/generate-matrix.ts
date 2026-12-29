@@ -36,7 +36,7 @@ function formatProvenance(provenance: BundleMetadata['provenance']): string {
   }
 }
 
-export function renderSupportedDevicesMarkdown(fixturesRoot: string): string {
+function collectRows(fixturesRoot: string): MatrixRow[] {
   const dirs = discoverBundleDirs(fixturesRoot);
   const rows: MatrixRow[] = [];
 
@@ -60,6 +60,30 @@ export function renderSupportedDevicesMarkdown(fixturesRoot: string): string {
   rows.sort((a, b) =>
     `${a.metadata.brand} ${a.metadata.model}`.localeCompare(`${b.metadata.brand} ${b.metadata.model}`),
   );
+
+  return rows;
+}
+
+/** The same matrix as data, for agents and scripts. */
+export function renderSupportedDevicesJson(fixturesRoot: string): string {
+  const devices = collectRows(fixturesRoot).map(({ slug, metadata: m, effectiveStatus, sampleCount }) => ({
+    brand: m.brand,
+    model: m.model,
+    protocol: m.protocol ?? null,
+    kind: m.kind,
+    protocolClass: m.protocolClass,
+    sensorCount: m.sensorCount,
+    singleSlotGatt: Boolean(m.singleSlotGatt),
+    provenance: m.provenance,
+    status: effectiveStatus,
+    sampleCount,
+    fixture: `fixtures/${slug}`,
+  }));
+  return `${JSON.stringify({ generatedBy: 'npm run generate:matrix', devices }, null, 2)}\n`;
+}
+
+export function renderSupportedDevicesMarkdown(fixturesRoot: string): string {
+  const rows = collectRows(fixturesRoot);
 
   const lines: string[] = [
     '# Supported Devices',
@@ -107,24 +131,27 @@ function main(): void {
   const fixturesRoot = resolve(process.cwd(), positional[0] ?? 'fixtures');
   const outputPath = resolve(process.cwd(), positional[1] ?? 'SUPPORTED_DEVICES.md');
 
-  const generated = renderSupportedDevicesMarkdown(fixturesRoot);
+  const outputs: Array<[string, string]> = [
+    [outputPath, renderSupportedDevicesMarkdown(fixturesRoot)],
+    [outputPath.replace(/\.md$/, '') + '.json', renderSupportedDevicesJson(fixturesRoot)],
+  ];
 
-  if (checkOnly) {
-    if (!existsSync(outputPath)) {
-      console.error(`Missing ${outputPath}. Run "npm run generate:matrix".`);
+  for (const [path, generated] of outputs) {
+    if (!checkOnly) {
+      writeFileSync(path, generated, 'utf8');
+      console.log(`Wrote ${path}.`);
+      continue;
+    }
+    if (!existsSync(path)) {
+      console.error(`Missing ${path}. Run "npm run generate:matrix".`);
       process.exit(1);
     }
-    const current = readFileSync(outputPath, 'utf8');
-    if (current !== generated) {
-      console.error(`${outputPath} is out of date. Run "npm run generate:matrix" and commit the result.`);
+    if (readFileSync(path, 'utf8') !== generated) {
+      console.error(`${path} is out of date. Run "npm run generate:matrix" and commit the result.`);
       process.exit(1);
     }
-    console.log(`${outputPath} is up to date.`);
-    return;
+    console.log(`${path} is up to date.`);
   }
-
-  writeFileSync(outputPath, generated, 'utf8');
-  console.log(`Wrote ${outputPath}.`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
