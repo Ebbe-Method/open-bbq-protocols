@@ -1,6 +1,6 @@
 {
   "name": "@open-bbq/cloud-connectors",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Runtime-agnostic TypeScript connectors for official public BBQ cloud REST APIs (FireBoard v1, MEATER Cloud v1, Govee Developer API v1).",
   "license": "MIT",
   "type": "module",
@@ -41,7 +41,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@open-bbq/protocols": "^1.0.0"
+    "@open-bbq/protocols": "^1.1.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

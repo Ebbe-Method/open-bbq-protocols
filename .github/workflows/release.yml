@@ -247,6 +247,13 @@ jobs:
           - \`SHA256SUMS.txt\` — SHA-256 checksums for all release assets
           EOF
 
+          CHANGES="$(awk -v v="## ${RELEASE_VERSION}" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md)"
+          if [ -n "$CHANGES" ]; then
+            printf '\n## What changed\n%s\n' "$CHANGES" >> release-notes.md
+          else
+            echo "::warning::CHANGELOG.md has no section for ${RELEASE_VERSION}."
+          fi
+
           PRERELEASE_FLAG=()
           if [[ "$RELEASE_VERSION" == *-* ]]; then
             PRERELEASE_FLAG=(--prerelease)
