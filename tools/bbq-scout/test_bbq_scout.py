@@ -947,18 +947,489 @@ class TestBbqScoutBundleAndHelpers(unittest.TestCase):
             self.assertTrue(warning.startswith("WARNING:"))
             self.assertLessEqual(len(warning.split()), 20)
 
+        all_prompts: list[str] = []
         for stage in bbq_scout.BENCH_STAGES:
-            for line in stage["instructions"]:
-                words = line.split()
+            all_prompts.extend(stage["instructions"])
+        all_prompts.extend(
+            [
+                bbq_scout.WAKEUP_STEP1_PROMPT,
+                bbq_scout.WAKEUP_STEP2_PROMPT,
+                *bbq_scout.NO_LIKELY_PROBE_LINES,
+                *bbq_scout.WAKEUP_NO_RESULT_LINES,
+                *bbq_scout.hint_missed_lines("meater"),
+            ]
+        )
+
+        for line in all_prompts:
+            sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", line.strip()) if s.strip()]
+            for sentence in sentences:
+                words = sentence.split()
                 self.assertLessEqual(
                     len(words),
                     20,
-                    f"Instruction exceeds 20 words ({len(words)}): {line}",
+                    f"Instruction exceeds 20 words ({len(words)}): {sentence}",
                 )
                 self.assertIsNone(
-                    re.search(r"\b(has|have|had)\s+(been|[a-z]+ed)\b", line, re.IGNORECASE),
-                    f"Present/past perfect verb in: {line}",
+                    re.search(r"\b(has|have|had)\s+(been|[a-z]+ed)\b", sentence, re.IGNORECASE),
+                    f"Present/past perfect verb in: {sentence}",
                 )
+                self.assertIsNone(
+                    re.search(r"\b(?!warning\b)[a-z]{3,}ing\b", sentence, re.IGNORECASE),
+                    f"-ing verb form in: {sentence}",
+                )
+
+    def test_distance_labels_and_device_row_formatting(self) -> None:
+        self.assertEqual(bbq_scout.distance_label(-38), "Very close")
+        self.assertEqual(bbq_scout.distance_label(-55), "Very close")
+        self.assertEqual(bbq_scout.distance_label(-56), "Nearby")
+        self.assertEqual(bbq_scout.distance_label(-75), "Nearby")
+        self.assertEqual(bbq_scout.distance_label(-76), "Far")
+        self.assertEqual(bbq_scout.distance_label(None), "Far")
+
+        meater_match = {
+            "address": "AA:01",
+            "name": "MEATER+",
+            "rssi": -42,
+            "manufacturerData": {},
+            "profile": bbq_scout.match_known_profile(local_name="MEATER+"),
+            "hintMatch": True,
+        }
+        default_row = bbq_scout.format_device_option(meater_match)
+        self.assertEqual(default_row, "MEATER+ [MATCH] — Very close")
+        self.assertNotIn("RSSI", default_row)
+        self.assertNotIn("CompanyID", default_row)
+
+        ascii_row = bbq_scout.format_device_option(meater_match, unicode_ok=False)
+        self.assertEqual(ascii_row, "MEATER+ [MATCH] - Very close")
+
+        phone = {
+            "address": "AA:02",
+            "name": "MacBook",
+            "rssi": -38,
+            "manufacturerData": {"004c": "1005"},
+            "profile": None,
+            "hintMatch": False,
+        }
+        debug_row = bbq_scout.format_device_option(phone, debug=True)
+        self.assertIn("Very close", debug_row)
+        self.assertIn("RSSI -38 dBm", debug_row)
+        self.assertIn("CompanyID 004c", debug_row)
+
+        awakened = {
+            "address": "AA:03",
+            "name": "(No Name)",
+            "rssi": -48,
+            "manufacturerData": {"dd20": "0102"},
+            "profile": None,
+            "hintMatch": False,
+            "wakeUpNew": True,
+        }
+        self.assertEqual(bbq_scout.format_device_option(awakened), "(No Name) [NEW] — Very close")
+
+    def test_default_picker_hides_phones_and_weak_or_empty_unnamed_noise(self) -> None:
+        devices = [
+            {
+                "address": f"00:00:00:00:00:{i:02X}",
+                "name": f"Device-{i}",
+                "rssi": -35 - i,
+                "manufacturerData": {cid: "10"},
+                "serviceData": {},
+                "profile": None,
+                "hintMatch": False,
+            }
+            for i, cid in enumerate(("004c", "0006", "0075", "00e0", "0087"))
+        ]
+        weak_unnamed = {
+            "address": "00:00:00:00:00:10",
+            "name": "(No Name)",
+            "rssi": -82,
+            "manufacturerData": {"dd20": "01"},
+            "serviceData": {},
+            "profile": None,
+            "hintMatch": False,
+        }
+        empty_unnamed = {
+            "address": "00:00:00:00:00:11",
+            "name": "(No Name)",
+            "rssi": -50,
+            "manufacturerData": {},
+            "serviceData": {},
+            "profile": None,
+            "hintMatch": False,
+        }
+        close_unnamed_probe = {
+            "address": "00:00:00:00:00:12",
+            "name": "(No Name)",
+            "rssi": -44,
+            "manufacturerData": {"dd20": "010203"},
+            "serviceData": {},
+            "profile": None,
+            "hintMatch": False,
+        }
+        named_unknown_probe = {
+            "address": "00:00:00:00:00:13",
+            "name": "ThermoMaven G1",
+            "rssi": -80,
+            "manufacturerData": {},
+            "serviceData": {},
+            "profile": None,
+            "hintMatch": False,
+        }
+        all_devices = devices + [weak_unnamed, empty_unnamed, close_unnamed_probe, named_unknown_probe]
+
+        view = bbq_scout.build_picker_view(all_devices)
+        self.assertEqual(view["mode"], "likely")
+        self.assertEqual(view["shown"], [close_unnamed_probe, named_unknown_probe])
+        self.assertEqual(view["hiddenCount"], 7)
+        self.assertEqual(
+            view["options"],
+            [
+                "(No Name) (possible probe) — Very close",
+                "ThermoMaven G1 (possible probe) — Far",
+                "Scan again",
+                "Help me find my probe (wake-up scan)",
+                "Show phones, watches, and computers (7 hidden)",
+            ],
+        )
+
+    def test_hint_only_default_view_and_zero_match_fallback(self) -> None:
+        meater = {
+            "address": "AA:11",
+            "name": "MEATER+",
+            "rssi": -45,
+            "manufacturerData": {},
+            "serviceData": {},
+            "profile": bbq_scout.match_known_profile(local_name="MEATER+"),
+            "hintMatch": True,
+        }
+        thermopro = {
+            "address": "AA:22",
+            "name": "TP938",
+            "rssi": -62,
+            "manufacturerData": {},
+            "serviceData": {},
+            "profile": bbq_scout.match_known_profile(local_name="TP938"),
+            "hintMatch": False,
+        }
+        iphone = {
+            "address": "AA:33",
+            "name": "iPhone",
+            "rssi": -36,
+            "manufacturerData": {"004c": "1005"},
+            "serviceData": {},
+            "profile": None,
+            "hintMatch": False,
+        }
+
+        # 1+ hint matches: show ONLY matching devices by default.
+        matched_view = bbq_scout.build_picker_view([meater, thermopro, iphone], probe_hint="meater")
+        self.assertEqual(matched_view["mode"], "matches")
+        self.assertEqual(matched_view["shown"], [meater])
+        self.assertEqual(matched_view["hiddenCount"], 2)
+        self.assertEqual(matched_view["expandTarget"], "likely")
+        self.assertEqual(
+            matched_view["options"],
+            [
+                "MEATER+ [MATCH] — Very close",
+                "Scan again",
+                "Help me find my probe (wake-up scan)",
+                "Show other nearby devices (2 hidden)",
+            ],
+        )
+
+        # If no extra likely probes exist behind a match, expand skips directly to "all".
+        matched_only_phones = bbq_scout.build_picker_view([meater, iphone], probe_hint="meater")
+        self.assertEqual(matched_only_phones["expandTarget"], "all")
+
+        # 0 hint matches: fall back to likely probes only (phones hidden) and flag hintMissed.
+        missed_view = bbq_scout.build_picker_view([thermopro, iphone], probe_hint="meater")
+        self.assertEqual(missed_view["mode"], "likely")
+        self.assertTrue(missed_view["hintMissed"])
+        self.assertEqual(missed_view["shown"], [thermopro])
+        self.assertEqual(missed_view["hiddenCount"], 1)
+        self.assertIn("Show phones, watches, and computers (1 hidden)", missed_view["options"])
+        self.assertEqual(
+            bbq_scout.hint_missed_lines("meater"),
+            (
+                "No MEATER probe appeared.",
+                "Take the probe out of its charger.",
+                "Turn off Bluetooth on your phone.",
+                "Then select Scan again.",
+            ),
+        )
+        self.assertEqual(bbq_scout.format_probe_hint_label("chefiq"), "Chef iQ")
+        self.assertEqual(bbq_scout.format_probe_hint_label("combustion"), "Combustion Inc.")
+        self.assertEqual(bbq_scout.format_probe_hint_label("pro"), "pro")
+
+    def test_find_newly_awakened_devices_diff_detection(self) -> None:
+        steady_phone = {
+            "address": "11:11",
+            "name": "iPhone",
+            "rssi": -40,
+            "manufacturerData": {"004c": "1005"},
+            "profile": None,
+            "hintMatch": False,
+        }
+        steady_probe = {
+            "address": "22:22",
+            "name": "TP938",
+            "rssi": -70,
+            "manufacturerData": {},
+            "profile": bbq_scout.match_known_profile(local_name="TP938"),
+            "hintMatch": False,
+        }
+        unnamed_before = {
+            "address": "33:33",
+            "name": "(No Name)",
+            "rssi": -68,
+            "manufacturerData": {"dd20": "00"},
+            "profile": None,
+            "hintMatch": False,
+        }
+        far_before = {
+            "address": "44:44",
+            "name": "ProbeFar",
+            "rssi": -75,
+            "manufacturerData": {},
+            "profile": None,
+            "hintMatch": False,
+        }
+        too_far_before = {
+            "address": "55:55",
+            "name": "TooFar",
+            "rssi": -90,
+            "manufacturerData": {},
+            "profile": None,
+            "hintMatch": False,
+        }
+        small_jump_before = {
+            "address": "66:66",
+            "name": "SmallJump",
+            "rssi": -55,
+            "manufacturerData": {},
+            "profile": None,
+            "hintMatch": False,
+        }
+
+        before = [
+            steady_phone,
+            steady_probe,
+            unnamed_before,
+            far_before,
+            too_far_before,
+            small_jump_before,
+        ]
+
+        new_probe = {
+            "address": "77:77",
+            "name": "(No Name)",
+            "rssi": -46,
+            "manufacturerData": {"dd20": "01"},
+            "profile": None,
+            "hintMatch": False,
+        }
+        new_apple = {
+            "address": "88:88",
+            "name": "AirPods",
+            "rssi": -38,
+            "manufacturerData": {"004c": "07"},
+            "profile": None,
+            "hintMatch": False,
+        }
+        gained_name_after = {**unnamed_before, "name": "MEATER+"}
+        jumped_after = {**far_before, "rssi": -60}  # +15 dB and == -60 dBm -> included
+        still_too_far_after = {**too_far_before, "rssi": -65}  # +25 dB but < -60 dBm -> excluded
+        small_jump_after = {**small_jump_before, "rssi": -45}  # +10 dB (< 15) -> excluded
+
+        after = [
+            steady_phone,
+            steady_probe,
+            gained_name_after,
+            jumped_after,
+            still_too_far_after,
+            small_jump_after,
+            new_probe,
+            new_apple,
+        ]
+
+        awakened = bbq_scout.find_newly_awakened_devices(before, after)
+        addrs = [d["address"] for d in awakened]
+        self.assertEqual(set(addrs), {"33:33", "44:44", "77:77"})
+        self.assertTrue(all(d.get("wakeUpNew") is True for d in awakened))
+        # Input dicts must not be mutated
+        self.assertNotIn("wakeUpNew", new_probe)
+        # Apple device excluded because real probe candidates awakened
+        self.assertNotIn("88:88", addrs)
+
+        # When ONLY a phone/computer awakened, keep it as fallback
+        apple_only = bbq_scout.find_newly_awakened_devices([steady_phone], [steady_phone, new_apple])
+        self.assertEqual([d["address"] for d in apple_only], ["88:88"])
+        self.assertTrue(apple_only[0]["wakeUpNew"])
+
+        # Nothing changed -> empty list
+        self.assertEqual(bbq_scout.find_newly_awakened_devices(before, before), [])
+
+    def test_interactive_picker_expand_collapse_rescan_and_wakeup(self) -> None:
+        meater = {
+            "address": "AA:01",
+            "name": "MEATER+",
+            "rssi": -44,
+            "manufacturerData": {},
+            "serviceData": {},
+            "profile": bbq_scout.match_known_profile(local_name="MEATER+"),
+            "hintMatch": True,
+        }
+        thermopro = {
+            "address": "AA:02",
+            "name": "TP938",
+            "rssi": -65,
+            "manufacturerData": {},
+            "serviceData": {},
+            "profile": bbq_scout.match_known_profile(local_name="TP938"),
+            "hintMatch": False,
+        }
+        iphone = {
+            "address": "AA:03",
+            "name": "iPhone",
+            "rssi": -35,
+            "manufacturerData": {"004c": "1005"},
+            "serviceData": {},
+            "profile": None,
+            "hintMatch": False,
+        }
+
+        # 1. Expand matches -> likely -> all (with debug RSSI/CompanyID) -> collapse -> pick MEATER+
+        seen_menus: list[list[str]] = []
+        picks = iter(
+            [
+                "Show other nearby devices (2 hidden)",
+                "Show phones, watches, and computers (1 hidden)",
+                "Hide phones, watches, and computers",
+                "MEATER+ [MATCH] — Very close",
+            ]
+        )
+
+        def fake_select(_title: str, options: list[str]) -> int:
+            seen_menus.append(list(options))
+            return options.index(next(picks))
+
+        selected = asyncio.run(
+            bbq_scout.pick_ble_device(
+                [meater, thermopro, iphone],
+                probe_hint="meater",
+                select=fake_select,
+                say=lambda _line: None,
+                unicode_ok=True,
+            )
+        )
+        self.assertEqual(selected, meater)
+        self.assertEqual(len(seen_menus), 4)
+        self.assertNotIn("iPhone", "\n".join(seen_menus[0]))
+        self.assertNotIn("iPhone", "\n".join(seen_menus[1]))
+        self.assertIn("TP938 [ThermoPro] — Nearby", seen_menus[1])
+        self.assertTrue(any("CompanyID 004c" in opt for opt in seen_menus[2]))
+        self.assertEqual(seen_menus[3], seen_menus[0])
+
+        # 2. Zero-match hint help -> rescan -> finds MEATER+ -> picks it
+        said_rescan: list[str] = []
+        rescan_calls: list[tuple[float, str | None]] = []
+
+        async def fake_rescan(seconds: float, hint: str | None, _label: str = "") -> list[dict]:
+            rescan_calls.append((seconds, hint))
+            return [meater, iphone]
+
+        rescan_picks = iter(["Scan again", "MEATER+ [MATCH] — Very close"])
+        selected_after_rescan = asyncio.run(
+            bbq_scout.pick_ble_device(
+                [iphone],
+                scan_seconds=7.0,
+                probe_hint="meater",
+                scanner=fake_rescan,
+                select=lambda _t, opts: opts.index(next(rescan_picks)),
+                say=said_rescan.append,
+                unicode_ok=True,
+            )
+        )
+        self.assertEqual(selected_after_rescan, meater)
+        self.assertEqual(rescan_calls, [(7.0, "meater")])
+        self.assertIn("No MEATER probe appeared.", said_rescan)
+        self.assertIn("Turn off Bluetooth on your phone.", said_rescan)
+
+        # 3. Wake-up scan flow: 5s before scan, 6s after scan, surfaces [NEW] at top
+        awakened_probe = {
+            "address": "BB:99",
+            "name": "(No Name)",
+            "rssi": -42,
+            "manufacturerData": {"dd20": "0102"},
+            "serviceData": {},
+            "profile": None,
+            "hintMatch": False,
+        }
+        wakeup_scans = iter([[iphone], [iphone, awakened_probe]])
+        wakeup_scan_args: list[tuple[float, str | None, str]] = []
+        prompts_asked: list[str] = []
+        wakeup_said: list[str] = []
+
+        async def fake_wakeup_scan(seconds: float, hint: str | None, label: str = "") -> list[dict]:
+            wakeup_scan_args.append((seconds, hint, label))
+            return next(wakeup_scans)
+
+        wakeup_picks = iter(
+            [
+                "Help me find my probe (wake-up scan)",
+                "(No Name) [NEW] — Very close",
+            ]
+        )
+        picked_wakeup = asyncio.run(
+            bbq_scout.pick_ble_device(
+                [iphone],
+                scanner=fake_wakeup_scan,
+                select=lambda _t, opts: opts.index(next(wakeup_picks)),
+                ask=lambda prompt: prompts_asked.append(prompt) or "",
+                say=wakeup_said.append,
+                unicode_ok=True,
+            )
+        )
+        self.assertIsNotNone(picked_wakeup)
+        assert picked_wakeup is not None
+        self.assertEqual(picked_wakeup["address"], "BB:99")
+        self.assertTrue(picked_wakeup["wakeUpNew"])
+        self.assertEqual(
+            wakeup_scan_args,
+            [
+                (5.0, None, "Scan the room (step 1 of 2)"),
+                (6.0, None, "Scan for your probe (step 2 of 2)"),
+            ],
+        )
+        self.assertEqual(
+            prompts_asked,
+            [f"{bbq_scout.WAKEUP_STEP1_PROMPT} ", f"{bbq_scout.WAKEUP_STEP2_PROMPT} "],
+        )
+        self.assertIn(
+            "The wake-up scan found 1 new or closer device. It appears at the top.",
+            wakeup_said,
+        )
+
+        # 4. Wake-up scan with 0 awakened devices -> prints ASD-STE100 retry guidance, then allows picking
+        miss_scans = iter([[iphone, thermopro], [iphone, thermopro]])
+        miss_said: list[str] = []
+        miss_picks = iter(["Help me find my probe (wake-up scan)", "TP938 [ThermoPro] — Nearby"])
+
+        async def fake_miss_scan(_s: float, _h: str | None, _l: str = "") -> list[dict]:
+            return next(miss_scans)
+
+        picked_after_miss = asyncio.run(
+            bbq_scout.pick_ble_device(
+                [iphone, thermopro],
+                scanner=fake_miss_scan,
+                select=lambda _t, opts: opts.index(next(miss_picks)),
+                ask=lambda _p: "",
+                say=miss_said.append,
+                unicode_ok=True,
+            )
+        )
+        self.assertEqual(picked_after_miss["address"], "AA:02")
+        self.assertIn("No new or closer device appeared.", miss_said)
 
     def test_post_rejects_non_https_remote_url(self) -> None:
         with self.assertRaises(ValueError):

@@ -742,6 +742,48 @@ NOT_A_PROBE_COMPANY_IDS: frozenset[str] = frozenset(
 
 CLAIM_URL_PREFIX = "https://braai.ai/contribute?claim="
 
+DISTANCE_VERY_CLOSE_MIN_RSSI = -55
+DISTANCE_NEARBY_MIN_RSSI = -75
+WAKEUP_RSSI_JUMP_DB = 15
+WAKEUP_RSSI_MIN_DBM = -60
+WAKEUP_BEFORE_SCAN_SECONDS = 5.0
+WAKEUP_AFTER_SCAN_SECONDS = 6.0
+
+ACTION_SCAN_AGAIN = "Scan again"
+ACTION_WAKEUP_SCAN = "Help me find my probe (wake-up scan)"
+ACTION_HIDE_PHONES = "Hide phones, watches, and computers"
+ACTION_SHOW_LIKELY_ONLY = "Show likely probes only"
+ACTION_QUIT = "Quit"
+
+WAKEUP_STEP1_PROMPT = (
+    "Put the probe back in its charger, or turn it off. Press Enter to scan the room."
+)
+WAKEUP_STEP2_PROMPT = (
+    "Take the probe out of its charger now, or turn it on. Hold it next to this computer. Press Enter."
+)
+NO_LIKELY_PROBE_LINES: tuple[str, ...] = (
+    "No likely BBQ probe appeared.",
+    "Take the probe out of its charger, or turn it on.",
+    "Hold the probe next to this computer.",
+    "Then select Scan again.",
+)
+WAKEUP_NO_RESULT_LINES: tuple[str, ...] = (
+    "No new or closer device appeared.",
+    "Check that the probe has battery power.",
+    "Turn off Bluetooth on your phone.",
+    "Then try again, or select a device from the list.",
+)
+
+
+def _device_rssi(item: dict[str, Any]) -> int:
+    rssi = item.get("rssi")
+    return int(rssi) if rssi is not None else -127
+
+
+def _has_real_device_name(item: dict[str, Any]) -> bool:
+    name = str(item.get("name") or "").strip()
+    return bool(name) and name != "(No Name)"
+
 
 def is_probably_not_a_probe(item: dict[str, Any]) -> bool:
     """True for a device that sends only phone, watch or computer company IDs."""
@@ -751,29 +793,270 @@ def is_probably_not_a_probe(item: dict[str, Any]) -> bool:
     return bool(cids) and cids <= NOT_A_PROBE_COMPANY_IDS
 
 
-def device_sort_key(item: dict[str, Any]) -> tuple[int, int]:
-    """Order the device list: hint match, known probe, unknown, then phones and computers."""
+def is_low_signal_or_empty_unnamed(item: dict[str, Any]) -> bool:
+    """True for an unnamed, non-profile device that is far away or carries no payload data."""
+    if item.get("wakeUpNew") or item.get("hintMatch") or item.get("profile"):
+        return False
+    if is_probably_not_a_probe(item):
+        return False
+    if _has_real_device_name(item):
+        return False
+    has_payload = bool(item.get("manufacturerData") or item.get("serviceData"))
+    return _device_rssi(item) < DISTANCE_NEARBY_MIN_RSSI or not has_payload
+
+
+def is_likely_probe(item: dict[str, Any]) -> bool:
+    """True when a device belongs in the clean default probe list."""
+    if item.get("wakeUpNew") or item.get("hintMatch") or item.get("profile"):
+        return True
+    return not is_probably_not_a_probe(item) and not is_low_signal_or_empty_unnamed(item)
+
+
+def distance_label(rssi: int | None) -> str:
+    """Plain ASD-STE100 distance label for a Bluetooth signal strength."""
+    value = -127 if rssi is None else int(rssi)
+    if value >= DISTANCE_VERY_CLOSE_MIN_RSSI:
+        return "Very close"
+    if value >= DISTANCE_NEARBY_MIN_RSSI:
+        return "Nearby"
+    return "Far"
+
+
+def device_sort_key(item: dict[str, Any]) -> tuple[int, int, int]:
+    """Order the device list: wake-up [NEW], hint match, known probe, likely, weak unnamed, phones."""
+    wake_rank = 0 if item.get("wakeUpNew") else 1
     if item.get("hintMatch"):
         rank = 0
     elif item.get("profile"):
         rank = 1
     elif is_probably_not_a_probe(item):
+        rank = 4
+    elif is_low_signal_or_empty_unnamed(item):
         rank = 3
     else:
         rank = 2
-    return (rank, -int(item.get("rssi", -127)))
+    return (wake_rank, rank, -_device_rssi(item))
 
 
 def device_list_tag(item: dict[str, Any]) -> str:
     """Short label that tells the person what a device in the list is."""
+    prefix = " [NEW]" if item.get("wakeUpNew") else ""
     if item.get("hintMatch"):
-        return " [MATCH]"
+        return f"{prefix} [MATCH]"
     profile = item.get("profile")
     if profile:
-        return f" [{profile['brand']}]"
+        return f"{prefix} [{profile['brand']}]"
     if is_probably_not_a_probe(item):
-        return " (phone, watch, or computer)"
+        return f"{prefix} (phone, watch, or computer)"
+    if prefix:
+        return prefix
     return " (possible probe)"
+
+
+def format_device_option(
+    item: dict[str, Any], *, debug: bool = False, unicode_ok: bool = True
+) -> str:
+    """Format one device row for the Bluetooth picker menu."""
+    name = str(item.get("name") or "(No Name)")
+    tag = device_list_tag(item)
+    rssi = _device_rssi(item)
+    dist = distance_label(rssi)
+    sep = " — " if unicode_ok else " - "
+    base = f"{name}{tag}{sep}{dist}"
+    if not debug:
+        return base
+    cids = ",".join(sorted((item.get("manufacturerData") or {}).keys())) or "-"
+    return f"{base} (RSSI {rssi} dBm, CompanyID {cids})"
+
+
+def format_probe_hint_label(probe_hint: str | None) -> str:
+    """Return a clean display brand name for a --probe hint."""
+    hint = (probe_hint or "").strip()
+    if not hint:
+        return "matching"
+    lower = hint.lower()
+    compact = re.sub(r"[^a-z0-9]+", "", lower)
+    for profile in KNOWN_BLE_PROFILES:
+        brand_lower = str(profile["brand"]).lower()
+        if (
+            lower == profile["id"]
+            or lower == brand_lower
+            or compact == re.sub(r"[^a-z0-9]+", "", brand_lower)
+            or any(lower == m.lower() for m in profile["models"])
+        ):
+            return str(profile["brand"])
+    for brand in PROBE_BRANDS:
+        brand_lower = brand.lower()
+        if lower == brand_lower or compact == re.sub(r"[^a-z0-9]+", "", brand_lower):
+            return brand
+    return hint
+
+
+def hint_missed_lines(probe_hint: str) -> tuple[str, ...]:
+    """ASD-STE100 help shown when zero devices match the requested --probe hint."""
+    brand = format_probe_hint_label(probe_hint)
+    return (
+        f"No {brand} probe appeared.",
+        "Take the probe out of its charger.",
+        "Turn off Bluetooth on your phone.",
+        "Then select Scan again.",
+    )
+
+
+def find_newly_awakened_devices(
+    before: list[dict[str, Any]], after: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Find devices that appeared, gained a name, or moved much closer between two scans.
+
+    Returns shallow copies tagged with ``wakeUpNew=True`` sorted with best matches first.
+    Excludes ``is_probably_not_a_probe`` devices unless nothing else awakened.
+    """
+    before_by_addr: dict[str, dict[str, Any]] = {}
+    for item in before:
+        addr = str(item.get("address") or "").strip().lower()
+        if not addr:
+            continue
+        existing = before_by_addr.get(addr)
+        if existing is None:
+            before_by_addr[addr] = item
+        else:
+            best_rssi = max(_device_rssi(existing), _device_rssi(item))
+            best_name = item.get("name") if _has_real_device_name(item) else existing.get("name")
+            before_by_addr[addr] = {**existing, "name": best_name, "rssi": best_rssi}
+
+    candidates: list[dict[str, Any]] = []
+    for item in after:
+        addr = str(item.get("address") or "").strip().lower()
+        prev = before_by_addr.get(addr) if addr else None
+        is_new_addr = prev is None
+        gained_name = (
+            prev is not None
+            and not _has_real_device_name(prev)
+            and _has_real_device_name(item)
+        )
+        curr_rssi = _device_rssi(item)
+        rssi_jumped = (
+            prev is not None
+            and (curr_rssi - _device_rssi(prev)) >= WAKEUP_RSSI_JUMP_DB
+            and curr_rssi >= WAKEUP_RSSI_MIN_DBM
+        )
+        if is_new_addr or gained_name or rssi_jumped:
+            candidates.append(item)
+
+    probe_candidates = [d for d in candidates if not is_probably_not_a_probe(d)]
+    chosen = probe_candidates if probe_candidates else candidates
+    awakened = [{**d, "wakeUpNew": True} for d in chosen]
+    awakened.sort(key=device_sort_key)
+    return awakened
+
+
+def _merge_wakeup_results(
+    after: list[dict[str, Any]], awakened: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    awakened_addrs = {
+        str(d.get("address") or "").strip().lower()
+        for d in awakened
+        if str(d.get("address") or "").strip()
+    }
+    merged = list(awakened)
+    for item in after:
+        addr = str(item.get("address") or "").strip().lower()
+        if addr and addr in awakened_addrs:
+            continue
+        merged.append({k: v for k, v in item.items() if k != "wakeUpNew"})
+    merged.sort(key=device_sort_key)
+    return merged
+
+
+def build_picker_view(
+    devices: list[dict[str, Any]],
+    *,
+    view_mode: str = "default",
+    probe_hint: str | None = None,
+    unicode_ok: bool = True,
+) -> dict[str, Any]:
+    """Compute the visible devices and menu actions for the Bluetooth picker."""
+    ordered = sorted(devices, key=device_sort_key)
+    wakeup_devices = [d for d in ordered if d.get("wakeUpNew")]
+    match_devices = [d for d in ordered if d.get("hintMatch")]
+    likely_devices = [d for d in ordered if is_likely_probe(d)]
+    hint_missed = bool(probe_hint and not match_devices)
+
+    if view_mode == "default":
+        if wakeup_devices:
+            mode = "wakeup"
+        elif probe_hint and match_devices:
+            mode = "matches"
+        else:
+            mode = "likely"
+    else:
+        mode = view_mode
+
+    if mode == "wakeup":
+        shown = wakeup_devices
+        debug = False
+    elif mode == "matches":
+        shown = match_devices
+        debug = False
+    elif mode == "likely":
+        shown = likely_devices
+        debug = False
+    else:
+        mode = "all"
+        shown = ordered
+        debug = True
+
+    shown_ids = {id(d) for d in shown}
+    hidden = [d for d in ordered if id(d) not in shown_ids]
+    hidden_count = len(hidden)
+
+    options = [format_device_option(d, debug=debug, unicode_ok=unicode_ok) for d in shown]
+    actions: list[str] = []
+    expand_target: str | None = None
+
+    options.append(ACTION_SCAN_AGAIN)
+    actions.append("rescan")
+    options.append(ACTION_WAKEUP_SCAN)
+    actions.append("wakeup")
+
+    if mode in ("wakeup", "matches") and hidden_count > 0:
+        options.append(f"Show other nearby devices ({hidden_count} hidden)")
+        actions.append("expand")
+        extra_likely = any(id(d) not in shown_ids for d in likely_devices)
+        expand_target = "likely" if extra_likely else "all"
+    elif mode == "likely" and hidden_count > 0:
+        has_phones = any(is_probably_not_a_probe(d) for d in hidden)
+        if has_phones:
+            options.append(f"Show phones, watches, and computers ({hidden_count} hidden)")
+        else:
+            options.append(f"Show other nearby devices ({hidden_count} hidden)")
+        actions.append("expand")
+        expand_target = "all"
+    elif mode == "all":
+        can_collapse = (
+            len(likely_devices) < len(ordered)
+            or (bool(probe_hint) and bool(match_devices) and len(match_devices) < len(ordered))
+            or (bool(wakeup_devices) and len(wakeup_devices) < len(ordered))
+        )
+        if can_collapse:
+            has_phones = any(is_probably_not_a_probe(d) for d in ordered)
+            options.append(ACTION_HIDE_PHONES if has_phones else ACTION_SHOW_LIKELY_ONLY)
+            actions.append("collapse")
+
+    if not ordered:
+        options.append(ACTION_QUIT)
+        actions.append("quit")
+
+    return {
+        "mode": mode,
+        "shown": shown,
+        "hiddenCount": hidden_count,
+        "options": options,
+        "actions": actions,
+        "expandTarget": expand_target,
+        "debug": debug,
+        "hintMissed": hint_missed,
+    }
 
 
 def choose_protocol_class(
@@ -980,7 +1263,9 @@ def terminal_is_fancy(stream: Any = None) -> bool:
 def terminal_supports_unicode(stream: Any = None) -> bool:
     stream = stream or sys.stdout
     try:
-        "".join(SPINNER_FRAMES + ("█", "░", "✓")).encode(getattr(stream, "encoding", None) or "ascii")
+        "".join(SPINNER_FRAMES + ("█", "░", "✓", "—")).encode(
+            getattr(stream, "encoding", None) or "ascii"
+        )
         return True
     except (UnicodeError, LookupError):
         return False
@@ -1460,13 +1745,15 @@ async def wait_until_settled(
 
 
 async def scan_ble_devices(
-    scan_seconds: float, probe_hint: str | None = None
+    scan_seconds: float,
+    probe_hint: str | None = None,
+    label: str = "Scan nearby Bluetooth devices",
 ) -> list[dict[str, Any]]:
     _, BleakScanner = _import_bleak()
     print("")
     discovered = await with_progress(
         BleakScanner.discover(timeout=scan_seconds, return_adv=True),
-        "Scan nearby Bluetooth devices",
+        label,
         total=scan_seconds,
     )
 
@@ -1730,6 +2017,102 @@ def _deduplicate_frames(frames: list[dict[str, Any]], limit: int = 3) -> list[di
     return kept
 
 
+async def pick_ble_device(
+    initial_devices: list[dict[str, Any]],
+    *,
+    scan_seconds: float = 10.0,
+    probe_hint: str | None = None,
+    scanner: Any = scan_ble_devices,
+    select: Any = select_option,
+    ask: Any = input,
+    say: Any = print,
+    unicode_ok: bool | None = None,
+) -> dict[str, Any] | None:
+    """Let the person pick a Bluetooth probe, rescan, expand hidden devices, or run a wake-up diff scan."""
+    devices = list(initial_devices)
+    view_mode = "default"
+    use_unicode = terminal_supports_unicode() if unicode_ok is None else unicode_ok
+    announced_wakeup = False
+    just_printed_wakeup_miss = False
+
+    while True:
+        view = build_picker_view(
+            devices,
+            view_mode=view_mode,
+            probe_hint=probe_hint,
+            unicode_ok=use_unicode,
+        )
+        shown = view["shown"]
+        say("")
+        if not devices:
+            say("No Bluetooth devices appeared. Check Bluetooth power and try again.")
+        elif view["mode"] == "wakeup" and not announced_wakeup:
+            count = len(shown)
+            if count == 1:
+                say("The wake-up scan found 1 new or closer device. It appears at the top.")
+            else:
+                say(f"The wake-up scan found {count} new or closer devices. They appear at the top.")
+            announced_wakeup = True
+        elif view["mode"] == "all":
+            say("All nearby Bluetooth devices appear below.")
+            say("A probe next to this computer shows an RSSI number near -30.")
+        elif just_printed_wakeup_miss:
+            pass
+        elif view["hintMissed"] and view_mode == "default":
+            for line in hint_missed_lines(probe_hint or ""):
+                say(line)
+        elif not shown:
+            for line in NO_LIKELY_PROBE_LINES:
+                say(line)
+        else:
+            say("Your probe is near the top of this list.")
+        just_printed_wakeup_miss = False
+
+        choice = select("Which one is your probe?", view["options"])
+        if choice < len(shown):
+            return shown[choice]
+
+        action = view["actions"][choice - len(shown)]
+        if action == "rescan":
+            devices = await scanner(scan_seconds, probe_hint)
+            view_mode = "default"
+            announced_wakeup = False
+        elif action == "expand":
+            view_mode = view["expandTarget"] or "all"
+        elif action == "collapse":
+            view_mode = "default"
+        elif action == "wakeup":
+            say("")
+            ask(f"{WAKEUP_STEP1_PROMPT} ")
+            before = await scanner(
+                WAKEUP_BEFORE_SCAN_SECONDS,
+                probe_hint,
+                "Scan the room (step 1 of 2)",
+            )
+            say("")
+            ask(f"{WAKEUP_STEP2_PROMPT} ")
+            after = await scanner(
+                WAKEUP_AFTER_SCAN_SECONDS,
+                probe_hint,
+                "Scan for your probe (step 2 of 2)",
+            )
+            awakened = find_newly_awakened_devices(before, after)
+            if awakened:
+                devices = _merge_wakeup_results(after, awakened)
+                view_mode = "default"
+                announced_wakeup = False
+            else:
+                say("")
+                for line in WAKEUP_NO_RESULT_LINES:
+                    say(line)
+                devices = list(after)
+                view_mode = "default"
+                announced_wakeup = False
+                just_printed_wakeup_miss = True
+        elif action == "quit":
+            return None
+
+
 async def run_interactive(args: argparse.Namespace) -> int:
     print("\n" + style("=== Open BBQ Protocols — Probe Capture Helper ===", f"{BOLD};{FLAME}"))
     for warning in SAFETY_WARNINGS:
@@ -1748,16 +2131,13 @@ async def run_interactive(args: argparse.Namespace) -> int:
         print("No Bluetooth devices appeared. Check Bluetooth power and try again.")
         return 1
 
-    shown = devices[:20]
-    device_labels = []
-    for item in shown:
-        tag = device_list_tag(item)
-        cids = ",".join(item["manufacturerData"].keys()) or "-"
-        device_labels.append(f"{item['name']}{tag}  RSSI {item['rssi']} dBm  CompanyID {cids}")
-
-    print("\nYour probe is near the top of this list.")
-    print("A probe next to this computer shows an RSSI number near -30.")
-    selected = shown[select_option("Which one is your probe?", device_labels)]
+    selected = await pick_ble_device(
+        devices,
+        scan_seconds=args.scan_seconds,
+        probe_hint=args.probe,
+    )
+    if selected is None:
+        return 1
 
     profile = selected["profile"]
     print("\nThe tool now reads the probe. You do nothing. Wait about 20 seconds.")
