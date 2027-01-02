@@ -1,6 +1,6 @@
 {
   "name": "@open-bbq/protocols",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Runtime-agnostic TypeScript BLE protocol decoders for BBQ thermometers and smart grill controllers (Node, Deno, Browser).",
   "keywords": [
     "bbq",

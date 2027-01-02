@@ -17,14 +17,14 @@ Runtime-agnostic TypeScript BLE protocol decoders for BBQ thermometers and smart
 ### Node / npm (GitHub Release tarball — zero registry setup)
 
 ```bash
-npm install https://github.com/Ebbe-Method/open-bbq-protocols/releases/download/v1.0.0/open-bbq-protocols-1.0.0.tgz
+npm install https://github.com/Ebbe-Method/open-bbq-protocols/releases/download/v1.1.0/open-bbq-protocols-1.1.0.tgz
 ```
 
 ### Deno / Supabase Edge Functions (pinned single-file ESM + types)
 
 ```ts
-// @ts-types="https://github.com/Ebbe-Method/open-bbq-protocols/releases/download/v1.0.0/open-bbq-protocols-1.0.0.d.ts"
-export * from "https://github.com/Ebbe-Method/open-bbq-protocols/releases/download/v1.0.0/open-bbq-protocols-1.0.0.mjs";
+// @ts-types="https://github.com/Ebbe-Method/open-bbq-protocols/releases/download/v1.1.0/open-bbq-protocols-1.1.0.d.ts"
+export * from "https://github.com/Ebbe-Method/open-bbq-protocols/releases/download/v1.1.0/open-bbq-protocols-1.1.0.mjs";
 ```
 
 ## Quick Usage

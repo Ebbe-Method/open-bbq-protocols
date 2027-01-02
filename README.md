@@ -46,10 +46,10 @@ v1 includes decoders and reference fixtures for:
 
 ### npm via GitHub Release Tarball (Zero npm Setup)
 
-Install the pinned `v1.0.0` release tarball directly — no npm registry account or `.npmrc` token required:
+Install the pinned `v1.1.0` release tarball directly — no npm registry account or `.npmrc` token required:
 
 ```bash
-npm install https://github.com/Ebbe-Method/open-bbq-protocols/releases/download/v1.0.0/open-bbq-protocols-1.0.0.tgz
+npm install https://github.com/Ebbe-Method/open-bbq-protocols/releases/download/v1.1.0/open-bbq-protocols-1.1.0.tgz
 ```
 
 ### Deno / Supabase Edge Functions (Pinned Single-File ESM)
@@ -57,8 +57,8 @@ npm install https://github.com/Ebbe-Method/open-bbq-protocols/releases/download/
 Import the zero-dependency single-file ES2022 bundle alongside its matching `.d.ts` declaration file from the immutable GitHub Release URL (no flaky third-party CDN):
 
 ```ts
-// @ts-types="https://github.com/Ebbe-Method/open-bbq-protocols/releases/download/v1.0.0/open-bbq-protocols-1.0.0.d.ts"
-export * from "https://github.com/Ebbe-Method/open-bbq-protocols/releases/download/v1.0.0/open-bbq-protocols-1.0.0.mjs";
+// @ts-types="https://github.com/Ebbe-Method/open-bbq-protocols/releases/download/v1.1.0/open-bbq-protocols-1.1.0.d.ts"
+export * from "https://github.com/Ebbe-Method/open-bbq-protocols/releases/download/v1.1.0/open-bbq-protocols-1.1.0.mjs";
 ```
 
 ### Automated npm OIDC Trusted Publishing (Opt-In)
