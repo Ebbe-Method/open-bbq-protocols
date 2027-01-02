@@ -1,0 +1,96 @@
+{
+  "generatedBy": "npm run generate:matrix",
+  "devices": [
+    {
+      "brand": "Chef iQ",
+      "model": "CQ60",
+      "protocol": "chefiq",
+      "kind": "probe",
+      "protocolClass": "A",
+      "sensorCount": 4,
+      "singleSlotGatt": false,
+      "provenance": "reference-spec",
+      "status": "CI Verified",
+      "sampleCount": 6,
+      "fixture": "fixtures/chefiq/cq60"
+    },
+    {
+      "brand": "Combustion Inc.",
+      "model": "Predictive Thermometer",
+      "protocol": "combustion",
+      "kind": "probe",
+      "protocolClass": "A",
+      "sensorCount": 8,
+      "singleSlotGatt": false,
+      "provenance": "reference-spec",
+      "status": "CI Verified",
+      "sampleCount": 5,
+      "fixture": "fixtures/combustion/predictive-thermometer"
+    },
+    {
+      "brand": "Govee",
+      "model": "H5055",
+      "protocol": "govee_h5055",
+      "kind": "probe",
+      "protocolClass": "A",
+      "sensorCount": 6,
+      "singleSlotGatt": false,
+      "provenance": "reference-spec",
+      "status": "CI Verified",
+      "sampleCount": 5,
+      "fixture": "fixtures/govee/h5055"
+    },
+    {
+      "brand": "Inkbird",
+      "model": "IBT-4XS",
+      "protocol": "inkbird_ibbq",
+      "kind": "probe",
+      "protocolClass": "B",
+      "sensorCount": 4,
+      "singleSlotGatt": true,
+      "provenance": "reference-spec",
+      "status": "CI Verified",
+      "sampleCount": 5,
+      "fixture": "fixtures/inkbird/ibt-4xs"
+    },
+    {
+      "brand": "MEATER",
+      "model": "MEATER 2 Plus",
+      "protocol": "meater2",
+      "kind": "probe",
+      "protocolClass": "B",
+      "sensorCount": 6,
+      "singleSlotGatt": true,
+      "provenance": "synthetic",
+      "status": "CI Verified",
+      "sampleCount": 5,
+      "fixture": "fixtures/meater/meater-2-plus"
+    },
+    {
+      "brand": "MEATER",
+      "model": "MEATER+",
+      "protocol": "meater",
+      "kind": "probe",
+      "protocolClass": "B",
+      "sensorCount": 2,
+      "singleSlotGatt": true,
+      "provenance": "reference-spec",
+      "status": "CI Verified",
+      "sampleCount": 6,
+      "fixture": "fixtures/meater/meater-plus"
+    },
+    {
+      "brand": "ThermoPro",
+      "model": "TP938",
+      "protocol": "thermopro_tp938",
+      "kind": "gauge",
+      "protocolClass": "B",
+      "sensorCount": 1,
+      "singleSlotGatt": true,
+      "provenance": "reference-spec",
+      "status": "CI Verified",
+      "sampleCount": 6,
+      "fixture": "fixtures/thermopro/tp938"
+    }
+  ]
+}

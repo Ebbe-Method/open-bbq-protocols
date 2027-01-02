@@ -19,6 +19,7 @@
     "validate:fixtures": "node packages/test-harness/dist/validate.js fixtures",
     "generate:matrix": "node packages/test-harness/dist/generate-matrix.js fixtures SUPPORTED_DEVICES.md",
     "check:matrix": "node packages/test-harness/dist/generate-matrix.js fixtures SUPPORTED_DEVICES.md --check",
+    "verify": "npm run build && npm run typecheck && npm test && npm run validate:fixtures && npm run check:matrix && python3 -m unittest discover -s tools/bbq-scout -p \"test_*.py\"",
     "release:pack:protocols": "node scripts/build-protocols-release.mjs",
     "test:firmware": "g++ -std=c++17 -Wall -Werror -I firmware/grill-box/test/stubs -I firmware/grill-box/common firmware/grill-box/test/grill_box_test.cpp -o /tmp/grill_box_test && /tmp/grill_box_test"
   },

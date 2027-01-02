@@ -1,0 +1,20 @@
+# Open BBQ Protocols
+
+> Open-source (MIT) decoders that turn Bluetooth data from BBQ thermometers into temperatures, with test captures and ESP32 firmware. Runs in Node, Deno and browsers.
+
+- Install: `npm install https://github.com/Ebbe-Method/open-bbq-protocols/releases/download/v1.0.0/open-bbq-protocols-1.0.0.tgz`
+- Main call: `decodeDeviceFrame({ protocol, address, companyId, rawHex, battery })` returns the sensors and their temperatures, or nothing if the frame does not match.
+
+## Use it
+
+- [Supported devices as JSON](https://raw.githubusercontent.com/Ebbe-Method/open-bbq-protocols/main/SUPPORTED_DEVICES.json): brand, model, protocol id, sensor count and verification status
+- [Protocol library](https://raw.githubusercontent.com/Ebbe-Method/open-bbq-protocols/main/packages/protocols/README.md): API and examples
+- [Cloud connectors](https://raw.githubusercontent.com/Ebbe-Method/open-bbq-protocols/main/packages/cloud-connectors/README.md): FireBoard, MEATER Cloud and Govee
+- [Grill box](https://raw.githubusercontent.com/Ebbe-Method/open-bbq-protocols/main/docs/esp32-grill-box.md): ESP32 firmware and setup
+
+## Contribute
+
+- [Help a person share their probe's data](https://raw.githubusercontent.com/Ebbe-Method/open-bbq-protocols/main/docs/contribute-agent-guide.md): written for AI assistants, one step at a time
+- [Instructions for coding agents](https://raw.githubusercontent.com/Ebbe-Method/open-bbq-protocols/main/AGENTS.md): commands and rules
+- [Capture format](https://raw.githubusercontent.com/Ebbe-Method/open-bbq-protocols/main/docs/protocol-schema.md): schema 1.0
+- [Interoperability policy](https://raw.githubusercontent.com/Ebbe-Method/open-bbq-protocols/main/INTEROP_POLICY.md): what sources are allowed
