@@ -98,14 +98,15 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 On all computers:
 
 1. Put the probe right next to the computer.
-2. Find your probe in the Bluetooth scan list (the RSSI number nearest to 0 is often your probe).
-3. Select your probe with the arrow keys and push Enter.
-4. Answer the other questions the same way.
-5. Complete the four kitchen test steps below.
-6. Select **Record now** in each step, and the helper records when the temperature stops.
-7. Select **Yes, send it now** at the end.
-8. Look for the green **SENT** box, which tells you that you are done.
-9. Upload the saved `.json` file at [https://braai.ai/contribute](https://braai.ai/contribute) only if the box says **NOT SENT**.
+2. Find your probe in the Bluetooth scan list (look for **Very close**).
+3. Select **Help me find my probe (wake-up scan)** if you do not see your probe.
+4. Select your probe with the arrow keys and push Enter.
+5. Answer the other questions the same way.
+6. Complete the four kitchen test steps below.
+7. Select **Record now** in each step, and the helper records when the temperature stops.
+8. Select **Yes, send it now** at the end.
+9. Look for the green **SENT** box, which tells you that you are done.
+10. Upload the saved `.json` file at [https://braai.ai/contribute](https://braai.ai/contribute) only if the box says **NOT SENT**.
 
 ---
 
